@@ -4,7 +4,7 @@ import { Navbar } from './components/Navbar';
 import { ReleaseArchiveSection } from './components/ReleaseArchiveSection';
 import { UploadApkModal } from './components/UploadApkModal';
 import { WhatsAppPreviewPhone } from './components/WhatsAppPreviewPhone';
-import type { ApkRelease, ReleasesResponse } from './types/release';
+import type { ApkRelease, ReleasesResponse, ServerCapabilities } from './types/release';
 import { formatBytes } from './types/release';
 
 const LOGO_SRC =
@@ -85,6 +85,7 @@ const INSTALL_STEPS = [
 export default function App() {
   const [releases, setReleases] = useState<ApkRelease[]>([]);
   const [latest, setLatest] = useState<ApkRelease | null>(null);
+  const [capabilities, setCapabilities] = useState<ServerCapabilities | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -101,6 +102,7 @@ export default function App() {
       const data = (await res.json()) as ReleasesResponse;
       setReleases(data.releases);
       setLatest(data.latest);
+      setCapabilities(data.capabilities ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to fetch APK releases.');
     } finally {
@@ -207,7 +209,9 @@ export default function App() {
                       className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap"
                     >
                       <Download className="w-4 h-4" />
-                      Download APK Free ({formatBytes(latest.sizeBytes)})
+                      {latest.sizeBytes > 0
+                        ? `Download APK Free (${formatBytes(latest.sizeBytes)})`
+                        : 'Download APK Free'}
                     </a>
                   ) : (
                     <button
@@ -411,6 +415,7 @@ export default function App() {
       <UploadApkModal
         isOpen={uploadModalOpen}
         token={publisherToken}
+        capabilities={capabilities}
         onAuthenticated={setPublisherToken}
         onClose={() => setUploadModalOpen(false)}
         onUploaded={handleUploaded}

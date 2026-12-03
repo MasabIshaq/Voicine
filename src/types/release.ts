@@ -7,11 +7,21 @@ export interface ApkRelease {
   minAndroid: string;
   originalFilename: string;
   storedFilename: string;
+  externalUrl?: string;
+  sourceType?: 'local' | 'blob' | 'external';
   sizeBytes: number;
   sha256: string;
   notes: string;
   downloads: number;
   uploadedAt: string;
+}
+
+export interface ServerCapabilities {
+  storageMode: 'vercel-blob' | 'ephemeral-vercel' | 'local';
+  isVercel: boolean;
+  blobConfigured: boolean;
+  adminEnvConfigured: boolean;
+  maxChunkBytes: number;
 }
 
 export interface ReleasesResponse {
@@ -21,6 +31,7 @@ export interface ReleasesResponse {
     defaultVersion: string;
     defaultEdition: string;
   };
+  capabilities?: ServerCapabilities;
   latest: ApkRelease | null;
   releases: ApkRelease[];
 }
@@ -28,6 +39,8 @@ export interface ReleasesResponse {
 export interface AuthStatusResponse {
   configured: boolean;
   mode: 'claim' | 'login';
+  adminEnvConfigured?: boolean;
+  isVercel?: boolean;
 }
 
 export function formatBytes(bytes: number): string {
