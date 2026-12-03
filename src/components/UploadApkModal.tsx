@@ -241,11 +241,14 @@ export function UploadApkModal({
     const startTime = performance.now();
     setUploadStage('Uploading directly to Vercel Edge Blob...');
 
-    const uploader =
-      capabilities?.blobAuthMode === 'oidc-store'
+    const isOidc = capabilities?.blobAuthMode === 'oidc-store';
+    const handleUploadUrl = isOidc ? '/api/apk/blob-presign' : '/api/apk/blob-token';
+
+    const uploader = (
+      isOidc
         ? uploadPresignedToVercelBlob(`message-go/${file.name}`, file, {
             access: 'public',
-            handleUploadUrl: '/api/apk/blob-presign',
+            handleUploadUrl,
             multipart: true,
             headers: {
               Authorization: `Bearer ${authToken}`,
@@ -259,7 +262,7 @@ export function UploadApkModal({
           })
         : uploadToVercelBlob(`message-go/${file.name}`, file, {
             access: 'public',
-            handleUploadUrl: '/api/apk/blob-token',
+            handleUploadUrl,
             multipart: true,
             headers: {
               Authorization: `Bearer ${authToken}`,
@@ -270,7 +273,32 @@ export function UploadApkModal({
               setUploadSpeedMbps(`${mbPerSec.toFixed(1)} MB/s`);
               setUploadPercent(Math.min(96, Math.round(evt.percentage * 0.96)));
             },
+          })
+    ).catch(async (err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'Vercel Blob upload failed.';
+      if (msg.includes('Failed to retrieve')) {
+        try {
+          const probe = await fetch(handleUploadUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({
+              type: isOidc ? 'blob.generate-presigned-url' : 'blob.generate-client-token',
+              payload: { pathname: `message-go/${file.name}`, clientPayload: null, multipart: true },
+            }),
           });
+          if (!probe.ok) {
+            const details = (await probe.json().catch(() => ({}))) as { error?: string };
+            throw new Error(details.error || `${msg} (HTTP ${probe.status})`);
+          }
+        } catch (probeErr) {
+          if (probeErr instanceof Error) throw probeErr;
+        }
+      }
+      throw err;
+    });
 
     const [sha256, blob] = await Promise.all([computeBrowserSha256(file), uploader]);
 

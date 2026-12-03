@@ -65,9 +65,17 @@ const BLOB_STORE_ID = (
 ).trim();
 const HAS_VERCEL_BLOB = BLOB_TOKEN.length > 0 || BLOB_STORE_ID.length > 0;
 
-function blobAuthOptions(): { token?: string; storeId?: string } {
+function blobAuthOptions(req?: Request): { token?: string; storeId?: string; oidcToken?: string } {
   if (BLOB_TOKEN.length > 0) return { token: BLOB_TOKEN };
-  if (BLOB_STORE_ID.length > 0) return { storeId: BLOB_STORE_ID };
+  if (BLOB_STORE_ID.length > 0) {
+    const headerOidc =
+      typeof req?.headers['x-vercel-oidc-token'] === 'string'
+        ? req.headers['x-vercel-oidc-token'].trim()
+        : '';
+    const envOidc = (process.env.VERCEL_OIDC_TOKEN ?? '').trim();
+    const oidcToken = headerOidc || envOidc;
+    return oidcToken ? { storeId: BLOB_STORE_ID, oidcToken } : { storeId: BLOB_STORE_ID };
+  }
   return {};
 }
 
@@ -89,10 +97,16 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(CHUNKS_DIR, { recursive: true });
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+// Derive a stable session secret across Vercel serverless instances when ADMIN_PASSCODE is configured
+const SESSION_SECRET = (() => {
+  const envSecret = (process.env.SESSION_SECRET ?? '').trim();
+  if (envSecret.length >= 16) return envSecret;
+  const adminPass = (process.env.ADMIN_PASSCODE ?? '').trim();
+  if (adminPass.length > 0) {
+    return crypto.createHmac('sha256', 'message-go-session-v1').update(adminPass).digest('hex');
+  }
+  return crypto.randomBytes(32).toString('hex');
+})();
 
 const chunkSessions = new Map<string, ChunkSession>();
 
@@ -274,10 +288,10 @@ function validateExternalApkUrl(rawUrl: string): string | null {
   }
 }
 
-async function readReleases(): Promise<ApkRelease[]> {
+async function readReleases(req?: Request): Promise<ApkRelease[]> {
   if (HAS_VERCEL_BLOB) {
     try {
-      const result = await list({ prefix: BLOB_RELEASES_PATH, limit: 1, ...blobAuthOptions() });
+      const result = await list({ prefix: BLOB_RELEASES_PATH, limit: 1, ...blobAuthOptions(req) });
       const entry = result.blobs.find((b) => b.pathname === BLOB_RELEASES_PATH);
       if (!entry) return [];
       const res = await fetch(entry.url, { cache: 'no-store' });
@@ -301,7 +315,7 @@ async function readReleases(): Promise<ApkRelease[]> {
   }
 }
 
-async function writeReleases(releases: ApkRelease[]): Promise<void> {
+async function writeReleases(releases: ApkRelease[], req?: Request): Promise<void> {
   if (HAS_VERCEL_BLOB) {
     await put(BLOB_RELEASES_PATH, JSON.stringify(releases, null, 2), {
       access: 'public',
@@ -309,7 +323,7 @@ async function writeReleases(releases: ApkRelease[]): Promise<void> {
       addRandomSuffix: false,
       contentType: 'application/json',
       cacheControlMaxAge: 60,
-      ...blobAuthOptions(),
+      ...blobAuthOptions(req),
     });
     return;
   }
@@ -466,8 +480,8 @@ export function createExpressApp() {
   });
 
   // Public release catalog + hosting capability info
-  app.get('/api/releases', async (_req, res) => {
-    const all = await readReleases();
+  app.get('/api/releases', async (req, res) => {
+    const all = await readReleases(req);
     const releases = all.filter((rel) => {
       if (rel.sourceType === 'blob' || rel.sourceType === 'external') {
         return Boolean(rel.externalUrl);
@@ -618,8 +632,8 @@ export function createExpressApp() {
         uploadedAt: new Date().toISOString(),
       };
 
-      const existing = await readReleases();
-      await writeReleases([release, ...existing]);
+      const existing = await readReleases(req);
+      await writeReleases([release, ...existing], req);
 
       res.status(201).json({ release });
     } catch (err) {
@@ -687,11 +701,10 @@ export function createExpressApp() {
     }
     try {
       const signedToken = await issueSignedToken({
-        ...blobAuthOptions(),
+        ...blobAuthOptions(req),
         pathname,
         operations: ['put'],
         maximumSizeInBytes: MAX_APK_BYTES,
-        allowedContentTypes: ['application/vnd.android.package-archive', 'application/octet-stream'],
       });
       const { presignedUrl } = await presignUrl(signedToken, {
         operation: 'put',
@@ -718,6 +731,7 @@ export function createExpressApp() {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not authorize presigned blob upload.';
+      console.error('blob-presign error:', err);
       res.status(400).json({ error: msg });
     }
   });
@@ -739,7 +753,7 @@ export function createExpressApp() {
     }
 
     try {
-      const blobMeta = await head(blobUrl, { ...blobAuthOptions() });
+      const blobMeta = await head(blobUrl, { ...blobAuthOptions(req) });
       const version = sanitizeText(req.body?.version, '1.1.0', 32);
       const edition = sanitizeText(req.body?.edition, 'Nandbox', 40);
       const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
@@ -767,8 +781,8 @@ export function createExpressApp() {
         uploadedAt: new Date().toISOString(),
       };
 
-      const existing = await readReleases();
-      await writeReleases([release, ...existing]);
+      const existing = await readReleases(req);
+      await writeReleases([release, ...existing], req);
       res.status(201).json({ release });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not verify uploaded blob.';
@@ -822,8 +836,8 @@ export function createExpressApp() {
       uploadedAt: new Date().toISOString(),
     };
 
-    const existing = await readReleases();
-    await writeReleases([release, ...existing]);
+    const existing = await readReleases(req);
+    await writeReleases([release, ...existing], req);
     res.status(201).json({ release });
   });
 
@@ -882,8 +896,8 @@ export function createExpressApp() {
           uploadedAt: new Date().toISOString(),
         };
 
-        const existing = await readReleases();
-        await writeReleases([release, ...existing]);
+        const existing = await readReleases(req);
+        await writeReleases([release, ...existing], req);
         res.status(201).json({ release });
       } catch (processErr) {
         if (fs.existsSync(resolvedFile)) {
@@ -897,7 +911,7 @@ export function createExpressApp() {
 
   app.delete('/api/releases/:id', requirePublisher, async (req, res) => {
     const targetId = String(req.params.id || '').trim();
-    const releases = await readReleases();
+    const releases = await readReleases(req);
     const index = releases.findIndex((r) => r.id === targetId);
     if (index === -1) {
       res.status(404).json({ error: 'Release not found.' });
@@ -905,12 +919,12 @@ export function createExpressApp() {
     }
 
     const [removed] = releases.splice(index, 1);
-    await writeReleases(releases);
+    await writeReleases(releases, req);
 
     if (removed) {
       if (removed.sourceType === 'blob' && removed.externalUrl && HAS_VERCEL_BLOB) {
         try {
-          await del(removed.externalUrl, { ...blobAuthOptions() });
+          await del(removed.externalUrl, { ...blobAuthOptions(req) });
         } catch {
           // Blob may already be removed
         }
@@ -927,7 +941,7 @@ export function createExpressApp() {
 
   async function handleApkDownload(req: Request, res: Response): Promise<void> {
     const requestedId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
-    const releases = await readReleases();
+    const releases = await readReleases(req);
     const target = requestedId
       ? releases.find((r) => r.id === requestedId)
       : releases[0];
@@ -944,7 +958,7 @@ export function createExpressApp() {
         return;
       }
       target.downloads += 1;
-      await writeReleases(releases);
+      await writeReleases(releases, req);
       res.redirect(302, safeTargetUrl);
       return;
     }
@@ -956,7 +970,7 @@ export function createExpressApp() {
     }
 
     target.downloads += 1;
-    await writeReleases(releases);
+    await writeReleases(releases, req);
 
     const downloadName = sanitizeDownloadFilename(target.originalFilename, target.version, target.edition);
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
