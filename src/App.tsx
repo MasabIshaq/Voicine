@@ -21,6 +21,14 @@ const CAPABILITIES = [
   },
   {
     num: '02',
+    title: 'Email & OTP Sign-Up',
+    description:
+      'Create your account in seconds using only your Email address and a one-time verification code (OTP)—fast onboarding with no phone number required.',
+    featured: false,
+    dark: false,
+  },
+  {
+    num: '03',
     title: 'Voice Notes & Media',
     description:
       'Record and play back clear voice messages with clean monochrome waveforms alongside photos and documents.',
@@ -28,7 +36,7 @@ const CAPABILITIES = [
     dark: false,
   },
   {
-    num: '03',
+    num: '04',
     title: 'Calls & Status Updates',
     description:
       'Dedicated Calls log for voice and video sessions plus 24-hour Status updates formatted without visual noise.',
@@ -36,18 +44,10 @@ const CAPABILITIES = [
     dark: false,
   },
   {
-    num: '04',
-    title: 'Nandbox Edition Build',
-    description:
-      'Packaged on the Nandbox edition runtime for fast startup times, smooth scrolling lists, and minimal background battery impact.',
-    featured: false,
-    dark: false,
-  },
-  {
     num: '05',
-    title: 'Pure Black & White Modes',
+    title: 'Pure Black & White Modes (Nandbox Edition)',
     description:
-      'Switch effortlessly between stark paper-white daylight contrast and deep obsidian dark mode built for OLED screens.',
+      'Built on the Nandbox edition runtime for fast startup times and minimal battery draw—switch cleanly between paper-white daylight and obsidian OLED dark mode.',
     featured: true,
     dark: false,
   },
@@ -55,7 +55,7 @@ const CAPABILITIES = [
     num: '06',
     title: 'Free Open APK Access',
     description:
-      'Zero paywalls and zero account barriers to download. Every uploaded build displays exact file size and server-verified SHA-256 checksums.',
+      'A free chatting app for everyone with zero paywalls. Every uploaded build displays exact file size and server-verified SHA-256 checksums.',
     featured: false,
     dark: false,
   },
@@ -76,9 +76,9 @@ const INSTALL_STEPS = [
   },
   {
     num: '03',
-    title: 'Launch Message Go',
+    title: 'Sign Up with Email & OTP',
     detail:
-      'Tap Install, open Message Go from your home screen, and start chatting in a fast black-and-white interface.',
+      'Tap Install, open Message Go, enter your Email address, and verify the one-time passcode (OTP) to start chatting immediately.',
   },
 ];
 
@@ -196,9 +196,10 @@ export default function App() {
                 </h1>
 
                 <p className="text-base sm:text-lg text-neutral-600 leading-relaxed max-w-xl">
-                  Message Go delivers the familiar WhatsApp layout—Chats, Voice Notes, Status,
-                  and Calls—in a crisp monochrome Android interface built by Go Projects. Free
-                  for everyone to download and install via direct APK.
+                  Message Go is a free chatting app delivering the familiar WhatsApp layout—Chats,
+                  Voice Notes, Status, and Calls—in a crisp black and white Android UI built by
+                  Go Projects. Sign up easily with Email and OTP verification, and download the APK
+                  free for everyone.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -246,25 +247,25 @@ export default function App() {
               <div className="py-5 px-4 sm:px-6">
                 <div className="text-xs text-neutral-500">Application</div>
                 <div className="mt-1 font-display text-lg font-bold text-neutral-950">
-                  Message Go
+                  Message Go · Free Chat
                 </div>
               </div>
               <div className="py-5 px-4 sm:px-6">
-                <div className="text-xs text-neutral-500">Release Version</div>
+                <div className="text-xs text-neutral-500">Release &amp; Edition</div>
                 <div className="mt-1 font-mono tabular-nums text-lg font-semibold text-neutral-950">
-                  {latest?.version ?? '1.1.0'}
+                  v{latest?.version ?? '1.1.0'} · {latest?.edition ?? 'Nandbox'}
                 </div>
               </div>
               <div className="py-5 px-4 sm:px-6">
-                <div className="text-xs text-neutral-500">Edition &amp; Builder</div>
+                <div className="text-xs text-neutral-500">Sign-Up Method</div>
                 <div className="mt-1 font-display text-lg font-bold text-neutral-950">
-                  {latest?.edition ?? 'Nandbox'} · Go Projects
+                  Email &amp; OTP
                 </div>
               </div>
               <div className="py-5 px-4 sm:px-6">
-                <div className="text-xs text-neutral-500">Distribution</div>
+                <div className="text-xs text-neutral-500">Builder &amp; Distribution</div>
                 <div className="mt-1 font-display text-lg font-bold text-neutral-950">
-                  Free Android APK
+                  Go Projects · Free APK
                 </div>
               </div>
             </div>
