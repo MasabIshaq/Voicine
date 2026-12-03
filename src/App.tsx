@@ -1,0 +1,420 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Download, Smartphone, Upload } from 'lucide-react';
+import { Navbar } from './components/Navbar';
+import { ReleaseArchiveSection } from './components/ReleaseArchiveSection';
+import { UploadApkModal } from './components/UploadApkModal';
+import { WhatsAppPreviewPhone } from './components/WhatsAppPreviewPhone';
+import type { ApkRelease, ReleasesResponse } from './types/release';
+import { formatBytes } from './types/release';
+
+const LOGO_SRC =
+  '/assets/aistudio/Black_and_White_Bakery_Logo_-_Made_with_PosterMyWall__1__62526b88.png';
+
+const CAPABILITIES = [
+  {
+    num: '01',
+    title: 'WhatsApp-Familiar Chat Flow',
+    description:
+      'Instant 1-on-1 conversations, group threads, quoted replies, search filtering, and crisp monochrome double-check read receipts—zero learning curve.',
+    featured: true,
+    dark: true,
+  },
+  {
+    num: '02',
+    title: 'Voice Notes & Media',
+    description:
+      'Record and play back clear voice messages with clean monochrome waveforms alongside photos and documents.',
+    featured: false,
+    dark: false,
+  },
+  {
+    num: '03',
+    title: 'Calls & Status Updates',
+    description:
+      'Dedicated Calls log for voice and video sessions plus 24-hour Status updates formatted without visual noise.',
+    featured: false,
+    dark: false,
+  },
+  {
+    num: '04',
+    title: 'Nandbox Edition Build',
+    description:
+      'Packaged on the Nandbox edition runtime for fast startup times, smooth scrolling lists, and minimal background battery impact.',
+    featured: false,
+    dark: false,
+  },
+  {
+    num: '05',
+    title: 'Pure Black & White Modes',
+    description:
+      'Switch effortlessly between stark paper-white daylight contrast and deep obsidian dark mode built for OLED screens.',
+    featured: true,
+    dark: false,
+  },
+  {
+    num: '06',
+    title: 'Free Open APK Access',
+    description:
+      'Zero paywalls and zero account barriers to download. Every uploaded build displays exact file size and server-verified SHA-256 checksums.',
+    featured: false,
+    dark: false,
+  },
+];
+
+const INSTALL_STEPS = [
+  {
+    num: '01',
+    title: 'Download the Free APK',
+    detail:
+      'Tap Download APK Free above to save the Message Go v1.1.0 Nandbox Edition package directly to your Android device.',
+  },
+  {
+    num: '02',
+    title: 'Allow Browser Installations',
+    detail:
+      'Open the downloaded .apk file from your notification shade or Downloads folder and confirm "Install unknown apps" for your browser if prompted.',
+  },
+  {
+    num: '03',
+    title: 'Launch Message Go',
+    detail:
+      'Tap Install, open Message Go from your home screen, and start chatting in a fast black-and-white interface.',
+  },
+];
+
+export default function App() {
+  const [releases, setReleases] = useState<ApkRelease[]>([]);
+  const [latest, setLatest] = useState<ApkRelease | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [publisherToken, setPublisherToken] = useState<string | null>(null);
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  const loadReleases = useCallback(async () => {
+    try {
+      setError(null);
+      const res = await fetch('/api/releases');
+      if (!res.ok) {
+        throw new Error('Could not load release catalog.');
+      }
+      const data = (await res.json()) as ReleasesResponse;
+      setReleases(data.releases);
+      setLatest(data.latest);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to fetch APK releases.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadReleases();
+  }, [loadReleases]);
+
+  function handleUploaded(newRelease: ApkRelease) {
+    setReleases((prev) => [newRelease, ...prev]);
+    setLatest(newRelease);
+  }
+
+  async function handleDeleteRelease(id: string) {
+    if (!publisherToken) return;
+    const res = await fetch(`/api/releases/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${publisherToken}`,
+      },
+    });
+    if (res.status === 401) {
+      setPublisherToken(null);
+      setUploadModalOpen(true);
+      return;
+    }
+    if (res.ok) {
+      setReleases((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        setLatest(next[0] ?? null);
+        return next;
+      });
+    }
+  }
+
+  function handleDownloadTriggered(id: string) {
+    setTimeout(() => {
+      setReleases((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, downloads: r.downloads + 1 } : r)),
+      );
+      setLatest((prev) => (prev && prev.id === id ? { ...prev, downloads: prev.downloads + 1 } : prev));
+    }, 600);
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-white text-neutral-950">
+      <Navbar latestRelease={latest} onOpenUpload={() => setUploadModalOpen(true)} />
+
+      <main className="flex-1">
+        {/* Hero Section */}
+        <section className="pt-12 pb-16 sm:pt-16 sm:pb-20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
+              {/* Left Column: Brand Lockup, Headline, Value Prop & CTA */}
+              <div className="lg:col-span-6 space-y-7">
+                <div className="flex items-center gap-5">
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border border-neutral-200 bg-white overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
+                    {!logoFailed ? (
+                      <img
+                        src={LOGO_SRC}
+                        alt="Message Go Official Emblem"
+                        referrerPolicy="no-referrer"
+                        onError={() => setLogoFailed(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="font-display text-lg font-bold text-neutral-950">MG</span>
+                    )}
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-neutral-500">
+                      <span>Go Projects</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        v{latest?.version ?? '1.1.0'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{latest?.edition ?? 'Nandbox'} Edition</span>
+                    </div>
+                    <p className="text-sm font-medium text-neutral-900">
+                      &ldquo;Your Talk, Our Task&rdquo;
+                    </p>
+                  </div>
+                </div>
+
+                <h1 className="font-display text-[clamp(2.25rem,4.2vw,3.75rem)] font-bold tracking-tight leading-[1.08] text-neutral-950 text-balance">
+                  Messaging stripped to pure black and white.
+                </h1>
+
+                <p className="text-base sm:text-lg text-neutral-600 leading-relaxed max-w-xl">
+                  Message Go delivers the familiar WhatsApp layout—Chats, Voice Notes, Status,
+                  and Calls—in a crisp monochrome Android interface built by Go Projects. Free
+                  for everyone to download and install via direct APK.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  {latest ? (
+                    <a
+                      href={`/api/apk/download/${encodeURIComponent(latest.id)}`}
+                      onClick={() => handleDownloadTriggered(latest.id)}
+                      className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap"
+                    >
+                      <Download className="w-4 h-4" />
+                      Download APK Free ({formatBytes(latest.sizeBytes)})
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setUploadModalOpen(true)}
+                      className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4" />
+                      Add Message Go APK
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setUploadModalOpen(true)}
+                    className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-medium text-neutral-950 bg-white border border-neutral-300 rounded-xl hover:bg-neutral-100 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                    {latest ? 'Update APK' : 'Publisher Upload'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Right Column: Interactive Black & White WhatsApp UI Preview */}
+              <div className="lg:col-span-6 flex justify-center lg:justify-end">
+                <WhatsAppPreviewPhone />
+              </div>
+            </div>
+
+            {/* Full-Width 4-Column Specification Strip below Hero Split */}
+            <div className="mt-16 border-t border-b border-neutral-200 grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-neutral-200">
+              <div className="py-5 px-4 sm:px-6">
+                <div className="text-xs text-neutral-500">Application</div>
+                <div className="mt-1 font-display text-lg font-bold text-neutral-950">
+                  Message Go
+                </div>
+              </div>
+              <div className="py-5 px-4 sm:px-6">
+                <div className="text-xs text-neutral-500">Release Version</div>
+                <div className="mt-1 font-mono tabular-nums text-lg font-semibold text-neutral-950">
+                  {latest?.version ?? '1.1.0'}
+                </div>
+              </div>
+              <div className="py-5 px-4 sm:px-6">
+                <div className="text-xs text-neutral-500">Edition &amp; Builder</div>
+                <div className="mt-1 font-display text-lg font-bold text-neutral-950">
+                  {latest?.edition ?? 'Nandbox'} · Go Projects
+                </div>
+              </div>
+              <div className="py-5 px-4 sm:px-6">
+                <div className="text-xs text-neutral-500">Distribution</div>
+                <div className="mt-1 font-display text-lg font-bold text-neutral-950">
+                  Free Android APK
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Capabilities Bento Grid */}
+        <section id="features" className="py-20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="max-w-2xl mb-12">
+              <p className="text-xs font-medium text-neutral-500 mb-2">
+                WhatsApp-Style Capabilities · Monochrome Discipline
+              </p>
+              <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-neutral-950 text-balance">
+                Every essential messaging tool, nothing to distract you.
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {CAPABILITIES.map((cap) => (
+                <article
+                  key={cap.num}
+                  className={`rounded-2xl p-7 border transition-colors ${
+                    cap.featured ? 'lg:col-span-2' : ''
+                  } ${
+                    cap.dark
+                      ? 'bg-neutral-950 text-white border-neutral-950'
+                      : 'bg-white text-neutral-950 border-neutral-200 hover:border-neutral-400'
+                  }`}
+                >
+                  <div
+                    className={`text-xs font-mono tabular-nums mb-4 ${
+                      cap.dark ? 'text-neutral-400' : 'text-neutral-500'
+                    }`}
+                  >
+                    {cap.num}
+                  </div>
+                  <h3 className="font-display text-xl font-bold tracking-tight mb-2.5">
+                    {cap.title}
+                  </h3>
+                  <p
+                    className={`text-sm leading-relaxed max-w-xl ${
+                      cap.dark ? 'text-neutral-300' : 'text-neutral-600'
+                    }`}
+                  >
+                    {cap.description}
+                  </p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Public Free APK Distribution & Release Hub */}
+        <ReleaseArchiveSection
+          releases={releases}
+          latest={latest}
+          loading={loading}
+          error={error}
+          token={publisherToken}
+          onOpenUpload={() => setUploadModalOpen(true)}
+          onDeleteRelease={handleDeleteRelease}
+          onDownloadTriggered={handleDownloadTriggered}
+        />
+
+        {/* Android Sideload Install Guide */}
+        <section id="install" className="py-20 border-t border-neutral-200 bg-white">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
+              <div className="max-w-xl">
+                <p className="text-xs font-medium text-neutral-500 mb-2">
+                  Android Setup · Under 60 Seconds
+                </p>
+                <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-neutral-950">
+                  How to install Message Go
+                </h2>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-neutral-600">
+                <Smartphone className="w-4 h-4 text-neutral-950" />
+                <span>Compatible with Android 7.0 and newer</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {INSTALL_STEPS.map((step) => (
+                <div
+                  key={step.num}
+                  className="border border-neutral-200 rounded-2xl p-6 sm:p-7 bg-white"
+                >
+                  <div className="font-mono tabular-nums text-xs text-neutral-500 mb-3">
+                    {step.num}
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-neutral-950 mb-2">
+                    {step.title}
+                  </h3>
+                  <p className="text-sm text-neutral-600 leading-relaxed">{step.detail}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Quiet Editorial Footer */}
+      <footer className="border-t border-neutral-200 bg-white py-10">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+          <div className="flex items-center gap-3.5">
+            {!logoFailed && (
+              <img
+                src={LOGO_SRC}
+                alt="Message Go"
+                referrerPolicy="no-referrer"
+                className="w-10 h-10 rounded-full border border-neutral-200 object-cover"
+              />
+            )}
+            <div>
+              <div className="font-display text-sm font-bold text-neutral-950">
+                Message Go · Go Projects
+              </div>
+              <div className="text-xs text-neutral-500">
+                Version {latest?.version ?? '1.1.0'} · {latest?.edition ?? 'Nandbox'} Edition ·
+                &ldquo;Your Talk, Our Task&rdquo;
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-6 text-xs font-medium text-neutral-600">
+            <a href="#features" className="hover:text-neutral-950 transition-colors">
+              Features
+            </a>
+            <a href="#preview" className="hover:text-neutral-950 transition-colors">
+              UI Preview
+            </a>
+            <a href="#releases" className="hover:text-neutral-950 transition-colors">
+              APK Download
+            </a>
+            <button
+              type="button"
+              onClick={() => setUploadModalOpen(true)}
+              className="hover:text-neutral-950 transition-colors cursor-pointer"
+            >
+              Manage APK
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      <UploadApkModal
+        isOpen={uploadModalOpen}
+        token={publisherToken}
+        onAuthenticated={setPublisherToken}
+        onClose={() => setUploadModalOpen(false)}
+        onUploaded={handleUploaded}
+      />
+    </div>
+  );
+}

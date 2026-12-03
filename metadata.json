@@ -1,0 +1,6 @@
+{
+  "name": "Message Go — Go Projects",
+  "description": "Free Android APK distribution and showcase for Message Go v1.1.0 (Nandbox Edition) by Go Projects, featuring a black and white WhatsApp-style messaging UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
