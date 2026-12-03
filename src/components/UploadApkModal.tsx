@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { upload as uploadToVercelBlob } from '@vercel/blob/client';
+import {
+  upload as uploadToVercelBlob,
+  uploadPresigned as uploadPresignedToVercelBlob,
+} from '@vercel/blob/client';
 import { FileArchive, KeyRound, Link2, Lock, Upload, X, Zap } from 'lucide-react';
 import type { ApkRelease, AuthStatusResponse, ServerCapabilities } from '../types/release';
 import { formatBytes } from '../types/release';
@@ -238,23 +241,38 @@ export function UploadApkModal({
     const startTime = performance.now();
     setUploadStage('Uploading directly to Vercel Edge Blob...');
 
-    const [sha256, blob] = await Promise.all([
-      computeBrowserSha256(file),
-      uploadToVercelBlob(`message-go/${file.name}`, file, {
-        access: 'public',
-        handleUploadUrl: '/api/apk/blob-token',
-        multipart: true,
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-        },
-        onUploadProgress: (evt) => {
-          const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
-          const mbPerSec = evt.loaded / (1024 * 1024) / elapsedSec;
-          setUploadSpeedMbps(`${mbPerSec.toFixed(1)} MB/s`);
-          setUploadPercent(Math.min(96, Math.round(evt.percentage * 0.96)));
-        },
-      }),
-    ]);
+    const uploader =
+      capabilities?.blobAuthMode === 'oidc-store'
+        ? uploadPresignedToVercelBlob(`message-go/${file.name}`, file, {
+            access: 'public',
+            handleUploadUrl: '/api/apk/blob-presign',
+            multipart: true,
+            headers: {
+              Authorization: `Bearer ${authToken}`,
+            },
+            onUploadProgress: (evt) => {
+              const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
+              const mbPerSec = evt.loaded / (1024 * 1024) / elapsedSec;
+              setUploadSpeedMbps(`${mbPerSec.toFixed(1)} MB/s`);
+              setUploadPercent(Math.min(96, Math.round(evt.percentage * 0.96)));
+            },
+          })
+        : uploadToVercelBlob(`message-go/${file.name}`, file, {
+            access: 'public',
+            handleUploadUrl: '/api/apk/blob-token',
+            multipart: true,
+            headers: {
+              Authorization: `Bearer ${authToken}`,
+            },
+            onUploadProgress: (evt) => {
+              const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
+              const mbPerSec = evt.loaded / (1024 * 1024) / elapsedSec;
+              setUploadSpeedMbps(`${mbPerSec.toFixed(1)} MB/s`);
+              setUploadPercent(Math.min(96, Math.round(evt.percentage * 0.96)));
+            },
+          });
+
+    const [sha256, blob] = await Promise.all([computeBrowserSha256(file), uploader]);
 
     setUploadStage('Publishing release metadata...');
     setUploadPercent(98);

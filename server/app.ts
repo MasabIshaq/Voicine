@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { del, head, list, put } from '@vercel/blob';
+import { del, head, issueSignedToken, list, presignUrl, put } from '@vercel/blob';
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
 import dotenv from 'dotenv';
 import express from 'express';
@@ -48,8 +48,34 @@ const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const BLOB_RELEASES_PATH = 'message-go/releases.json';
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
-const BLOB_TOKEN = (process.env.BLOB_READ_WRITE_TOKEN ?? '').trim();
-const HAS_VERCEL_BLOB = BLOB_TOKEN.length > 0;
+const BLOB_TOKEN = (
+  process.env.BLOB_READ_WRITE_TOKEN ??
+  Object.entries(process.env).find(
+    ([key, value]) => key.endsWith('_READ_WRITE_TOKEN') && typeof value === 'string' && value.trim().length > 0,
+  )?.[1] ??
+  ''
+).trim();
+const BLOB_STORE_ID = (
+  process.env.BLOB_STORE_ID ??
+  process.env.MESSAGE_GO_STORE_ID ??
+  Object.entries(process.env).find(
+    ([key, value]) => key.endsWith('_STORE_ID') && typeof value === 'string' && value.trim().length > 0,
+  )?.[1] ??
+  ''
+).trim();
+const HAS_VERCEL_BLOB = BLOB_TOKEN.length > 0 || BLOB_STORE_ID.length > 0;
+
+function blobAuthOptions(): { token?: string; storeId?: string } {
+  if (BLOB_TOKEN.length > 0) return { token: BLOB_TOKEN };
+  if (BLOB_STORE_ID.length > 0) return { storeId: BLOB_STORE_ID };
+  return {};
+}
+
+function getBlobAuthMode(): 'read-write' | 'oidc-store' | 'none' {
+  if (BLOB_TOKEN.length > 0) return 'read-write';
+  if (BLOB_STORE_ID.length > 0) return 'oidc-store';
+  return 'none';
+}
 
 const ROOT_DIR = process.cwd();
 const STORAGE_BASE = IS_VERCEL ? path.resolve('/tmp', 'message-go') : ROOT_DIR;
@@ -251,7 +277,7 @@ function validateExternalApkUrl(rawUrl: string): string | null {
 async function readReleases(): Promise<ApkRelease[]> {
   if (HAS_VERCEL_BLOB) {
     try {
-      const result = await list({ prefix: BLOB_RELEASES_PATH, limit: 1, token: BLOB_TOKEN });
+      const result = await list({ prefix: BLOB_RELEASES_PATH, limit: 1, ...blobAuthOptions() });
       const entry = result.blobs.find((b) => b.pathname === BLOB_RELEASES_PATH);
       if (!entry) return [];
       const res = await fetch(entry.url, { cache: 'no-store' });
@@ -283,7 +309,7 @@ async function writeReleases(releases: ApkRelease[]): Promise<void> {
       addRandomSuffix: false,
       contentType: 'application/json',
       cacheControlMaxAge: 60,
-      token: BLOB_TOKEN,
+      ...blobAuthOptions(),
     });
     return;
   }
@@ -461,6 +487,7 @@ export function createExpressApp() {
         storageMode: getStorageMode(),
         isVercel: IS_VERCEL,
         blobConfigured: HAS_VERCEL_BLOB,
+        blobAuthMode: getBlobAuthMode(),
         adminEnvConfigured: getEnvPasscode().length > 0,
         maxChunkBytes: 2 * 1024 * 1024,
       },
@@ -647,6 +674,54 @@ export function createExpressApp() {
     }
   });
 
+  // Vercel Blob OIDC StoreID presigned URL generator (works with MESSAGE_GO_STORE_ID + VERCEL_OIDC_TOKEN)
+  app.post('/api/apk/blob-presign', requirePublisher, async (req, res) => {
+    if (!HAS_VERCEL_BLOB) {
+      res.status(400).json({ error: 'Vercel Blob is not configured on this server.' });
+      return;
+    }
+    const pathname = typeof req.body?.payload?.pathname === 'string' ? req.body.payload.pathname.trim() : '';
+    if (!pathname.toLowerCase().endsWith('.apk')) {
+      res.status(400).json({ error: 'Only .apk files are permitted.' });
+      return;
+    }
+    try {
+      const signedToken = await issueSignedToken({
+        ...blobAuthOptions(),
+        pathname,
+        operations: ['put'],
+        maximumSizeInBytes: MAX_APK_BYTES,
+        allowedContentTypes: ['application/vnd.android.package-archive', 'application/octet-stream'],
+      });
+      const { presignedUrl } = await presignUrl(signedToken, {
+        operation: 'put',
+        pathname,
+        access: 'public',
+        addRandomSuffix: true,
+      });
+      const parsed = new URL(presignedUrl);
+      const delegationToken = parsed.searchParams.get('vercel-blob-delegation') ?? '';
+      const signature = parsed.searchParams.get('vercel-blob-signature') ?? '';
+      const params: Record<string, string> = {};
+      for (const [k, v] of parsed.searchParams.entries()) {
+        if (
+          k.startsWith('vercel-blob-') &&
+          k !== 'vercel-blob-delegation' &&
+          k !== 'vercel-blob-signature'
+        ) {
+          params[k] = v;
+        }
+      }
+      res.json({
+        type: 'blob.generate-presigned-url',
+        presignedUrlPayload: { delegationToken, signature, params },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not authorize presigned blob upload.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
   // Register a completed Vercel Blob upload into releases.json
   app.post('/api/apk/blob-register', requirePublisher, async (req, res) => {
     if (!HAS_VERCEL_BLOB) {
@@ -664,7 +739,7 @@ export function createExpressApp() {
     }
 
     try {
-      const blobMeta = await head(blobUrl, { token: BLOB_TOKEN });
+      const blobMeta = await head(blobUrl, { ...blobAuthOptions() });
       const version = sanitizeText(req.body?.version, '1.1.0', 32);
       const edition = sanitizeText(req.body?.edition, 'Nandbox', 40);
       const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
@@ -835,7 +910,7 @@ export function createExpressApp() {
     if (removed) {
       if (removed.sourceType === 'blob' && removed.externalUrl && HAS_VERCEL_BLOB) {
         try {
-          await del(removed.externalUrl, { token: BLOB_TOKEN });
+          await del(removed.externalUrl, { ...blobAuthOptions() });
         } catch {
           // Blob may already be removed
         }

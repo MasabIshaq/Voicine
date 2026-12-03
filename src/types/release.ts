@@ -20,6 +20,7 @@ export interface ServerCapabilities {
   storageMode: 'vercel-blob' | 'ephemeral-vercel' | 'local';
   isVercel: boolean;
   blobConfigured: boolean;
+  blobAuthMode?: 'read-write' | 'oidc-store' | 'none';
   adminEnvConfigured: boolean;
   maxChunkBytes: number;
 }
