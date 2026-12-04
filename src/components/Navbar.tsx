@@ -48,10 +48,10 @@ export function Navbar({ latestRelease, onOpenUpload }: NavbarProps) {
         <div className="flex items-center gap-3 shrink-0">
           {latestRelease ? (
             <a
-              href={`/api/apk/download/${encodeURIComponent(latestRelease.id)}`}
+              href="/api/apk/download"
               className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
             >
-              Download APK
+              Download APK v{latestRelease.version}
             </a>
           ) : (
             <button
@@ -59,7 +59,7 @@ export function Navbar({ latestRelease, onOpenUpload }: NavbarProps) {
               onClick={onOpenUpload}
               className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
             >
-              Add APK
+              Admin Panel
             </button>
           )}
 

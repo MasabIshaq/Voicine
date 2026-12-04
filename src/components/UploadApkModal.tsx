@@ -3,23 +3,47 @@ import {
   upload as uploadToVercelBlob,
   uploadPresigned as uploadPresignedToVercelBlob,
 } from '@vercel/blob/client';
-import { FileArchive, KeyRound, Link2, Lock, Upload, X, Zap } from 'lucide-react';
+import {
+  FileArchive,
+  KeyRound,
+  Link2,
+  Lock,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  X,
+  Zap,
+} from 'lucide-react';
 import type { ApkRelease, AuthStatusResponse, ServerCapabilities } from '../types/release';
-import { formatBytes } from '../types/release';
+import { formatBytes, formatDate } from '../types/release';
 
 interface UploadApkModalProps {
   isOpen: boolean;
   token: string | null;
   capabilities: ServerCapabilities | null;
+  releases: ApkRelease[];
+  latest: ApkRelease | null;
   onAuthenticated: (token: string) => void;
   onClose: () => void;
   onUploaded: (release: ApkRelease) => void;
+  onDeleteRelease: (id: string) => Promise<void>;
+  onPruneOlder: () => Promise<void>;
 }
 
+type AdminTab = 'publish' | 'manage';
 type PublishTab = 'file' | 'link';
 
 const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB parallel chunks
 const PARALLEL_WORKERS = 4;
+
+function normalizeApkFilename(rawName: string): string {
+  const base = rawName.split(/[\\/]/).pop() ?? '';
+  const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_+/g, '_');
+  if (cleaned.toLowerCase().endsWith('.apk') && cleaned.length > 4) {
+    return cleaned;
+  }
+  return 'Message_Go.apk';
+}
 
 async function computeBrowserSha256(file: File): Promise<string> {
   if (!globalThis.crypto?.subtle || file.size > 200 * 1024 * 1024) {
@@ -40,26 +64,33 @@ export function UploadApkModal({
   isOpen,
   token,
   capabilities,
+  releases,
+  latest,
   onAuthenticated,
   onClose,
   onUploaded,
+  onDeleteRelease,
+  onPruneOlder,
 }: UploadApkModalProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [passcode, setPasscode] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
+  const [adminTab, setAdminTab] = useState<AdminTab>('publish');
   const [publishTab, setPublishTab] = useState<PublishTab>('file');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [externalUrl, setExternalUrl] = useState('');
-  const [externalFilename, setExternalFilename] = useState('');
   const [externalSizeMb, setExternalSizeMb] = useState('');
 
-  const [version, setVersion] = useState('1.1.0');
-  const [edition, setEdition] = useState('Nandbox');
-  const [minAndroid, setMinAndroid] = useState('Android 7.0+');
+  const [downloadFilename, setDownloadFilename] = useState(
+    latest?.originalFilename || 'Message_Go.apk',
+  );
+  const [version, setVersion] = useState(latest?.version || '1.1.0');
+  const [edition, setEdition] = useState(latest?.edition || 'Nandbox');
+  const [minAndroid, setMinAndroid] = useState(latest?.minAndroid || 'Android 7.0+');
   const [notes, setNotes] = useState(
-    'Message Go v1.1.0 Nandbox Edition release by Go Projects featuring black & white WhatsApp-style messaging UI.',
+    'Message Go Nandbox Edition release by Go Projects featuring black & white WhatsApp-style messaging UI.',
   );
 
   const [dragActive, setDragActive] = useState(false);
@@ -68,6 +99,11 @@ export function UploadApkModal({
   const [uploadStage, setUploadStage] = useState<string>('');
   const [uploadError, setUploadError] = useState<string | null>(null);
 
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pruningOlder, setPruningOlder] = useState(false);
+  const [manageError, setManageError] = useState<string | null>(null);
+  const [manageNotice, setManageNotice] = useState<string | null>(null);
+
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -75,6 +111,13 @@ export function UploadApkModal({
     let active = true;
     setAuthError(null);
     setUploadError(null);
+    setManageError(null);
+    setManageNotice(null);
+    setDownloadFilename(latest?.originalFilename || 'Message_Go.apk');
+    if (latest?.version) setVersion(latest.version);
+    if (latest?.edition) setEdition(latest.edition);
+    if (latest?.minAndroid) setMinAndroid(latest.minAndroid);
+
     fetch('/api/auth/status')
       .then((res) => res.json())
       .then((data: AuthStatusResponse) => {
@@ -86,7 +129,7 @@ export function UploadApkModal({
     return () => {
       active = false;
     };
-  }, [isOpen]);
+  }, [isOpen, latest?.originalFilename, latest?.version, latest?.edition, latest?.minAndroid]);
 
   if (!isOpen) return null;
 
@@ -130,6 +173,10 @@ export function UploadApkModal({
     }
     setSelectedFile(file);
   }
+
+  const canonicalFilename = normalizeApkFilename(
+    downloadFilename.trim() || latest?.originalFilename || 'Message_Go.apk',
+  );
 
   async function uploadChunkedParallel(file: File, authToken: string): Promise<ApkRelease> {
     const chunkSize = capabilities?.maxChunkBytes || CHUNK_SIZE;
@@ -221,6 +268,7 @@ export function UploadApkModal({
         Authorization: `Bearer ${authToken}`,
       },
       body: JSON.stringify({
+        downloadFilename: canonicalFilename,
         version: version.trim() || '1.1.0',
         edition: edition.trim() || 'Nandbox',
         minAndroid: minAndroid.trim() || 'Android 7.0+',
@@ -243,10 +291,12 @@ export function UploadApkModal({
 
     const isOidc = capabilities?.blobAuthMode === 'oidc-store';
     const handleUploadUrl = isOidc ? '/api/apk/blob-presign' : '/api/apk/blob-token';
+    // Unique timestamped directory keeps older updates deletable individually while keeping basename identical
+    const blobPathname = `message-go/builds/${Date.now()}/${canonicalFilename}`;
 
     const uploader = (
       isOidc
-        ? uploadPresignedToVercelBlob(`message-go/${file.name}`, file, {
+        ? uploadPresignedToVercelBlob(blobPathname, file, {
             access: 'public',
             handleUploadUrl,
             multipart: true,
@@ -260,7 +310,7 @@ export function UploadApkModal({
               setUploadPercent(Math.min(96, Math.round(evt.percentage * 0.96)));
             },
           })
-        : uploadToVercelBlob(`message-go/${file.name}`, file, {
+        : uploadToVercelBlob(blobPathname, file, {
             access: 'public',
             handleUploadUrl,
             multipart: true,
@@ -286,7 +336,7 @@ export function UploadApkModal({
             },
             body: JSON.stringify({
               type: isOidc ? 'blob.generate-presigned-url' : 'blob.generate-client-token',
-              payload: { pathname: `message-go/${file.name}`, clientPayload: null, multipart: true },
+              payload: { pathname: blobPathname, clientPayload: null, multipart: true },
             }),
           });
           if (!probe.ok) {
@@ -313,7 +363,8 @@ export function UploadApkModal({
       },
       body: JSON.stringify({
         blobUrl: blob.url,
-        originalFilename: file.name,
+        downloadFilename: canonicalFilename,
+        originalFilename: canonicalFilename,
         sha256,
         version: version.trim() || '1.1.0',
         edition: edition.trim() || 'Nandbox',
@@ -332,7 +383,7 @@ export function UploadApkModal({
   async function handlePublishSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!token) {
-      setUploadError('Publisher session required.');
+      setUploadError('Admin session required.');
       return;
     }
 
@@ -355,7 +406,7 @@ export function UploadApkModal({
           },
           body: JSON.stringify({
             url: externalUrl.trim(),
-            filename: externalFilename.trim(),
+            filename: canonicalFilename,
             sizeMb: externalSizeMb.trim() ? Number(externalSizeMb) : 0,
             version: version.trim() || '1.1.0',
             edition: edition.trim() || 'Nandbox',
@@ -369,7 +420,6 @@ export function UploadApkModal({
         }
         setUploadPercent(null);
         setExternalUrl('');
-        setExternalFilename('');
         setExternalSizeMb('');
         onUploaded(data.release);
         onClose();
@@ -409,6 +459,34 @@ export function UploadApkModal({
     }
   }
 
+  async function handleDeleteSingle(id: string) {
+    setManageError(null);
+    setManageNotice(null);
+    setDeletingId(id);
+    try {
+      await onDeleteRelease(id);
+      setManageNotice('Selected release removed.');
+    } catch (err) {
+      setManageError(err instanceof Error ? err.message : 'Could not remove release.');
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function handlePruneAllOlder() {
+    setManageError(null);
+    setManageNotice(null);
+    setPruningOlder(true);
+    try {
+      await onPruneOlder();
+      setManageNotice('All older updates have been deleted. Latest release kept active.');
+    } catch (err) {
+      setManageError(err instanceof Error ? err.message : 'Could not delete older updates.');
+    } finally {
+      setPruningOlder(false);
+    }
+  }
+
   function handleCancelOrClose() {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -420,6 +498,7 @@ export function UploadApkModal({
   }
 
   const isUploading = uploadPercent !== null;
+  const olderCount = Math.max(0, releases.length - 1);
 
   return (
     <div
@@ -432,10 +511,10 @@ export function UploadApkModal({
         <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between gap-4 shrink-0">
           <div>
             <h2 id="upload-modal-title" className="font-display text-lg font-bold text-neutral-950">
-              {token ? 'Add Message Go APK Build' : 'Publisher Verification'}
+              {token ? 'Message Go Admin Panel' : 'Admin Verification'}
             </h2>
             <p className="text-xs text-neutral-500">
-              Go Projects · Version 1.1.0 · Nandbox Edition
+              Go Projects · {latest ? `Latest active: v${latest.version}` : 'No APK published yet'}
             </p>
           </div>
           <button
@@ -460,14 +539,14 @@ export function UploadApkModal({
                 <div>
                   {authStatus?.mode === 'claim' ? (
                     <>
-                      <strong className="text-neutral-950">First-time setup:</strong> Choose a publisher
-                      passcode to protect APK uploads. Everyone else can still download your APK for free
-                      without signing in.
+                      <strong className="text-neutral-950">First-time setup:</strong> Choose an admin
+                      passcode to publish updates and delete older APK builds. Everyone else can
+                      download the latest APK free without signing in.
                     </>
                   ) : (
                     <>
-                      <strong className="text-neutral-950">Publisher sign-in:</strong> Enter your publisher
-                      passcode to upload or manage Message Go APK files.
+                      <strong className="text-neutral-950">Admin sign-in:</strong> Enter your admin
+                      passcode to publish updates or delete older Message Go APK releases.
                     </>
                   )}
                 </div>
@@ -475,7 +554,7 @@ export function UploadApkModal({
 
               <div>
                 <label htmlFor="publisher-passcode" className="block text-xs font-medium text-neutral-700 mb-1.5">
-                  {authStatus?.mode === 'claim' ? 'Create Publisher Passcode' : 'Publisher Passcode'}
+                  {authStatus?.mode === 'claim' ? 'Create Admin Passcode' : 'Admin Passcode'}
                 </label>
                 <input
                   id="publisher-passcode"
@@ -512,257 +591,400 @@ export function UploadApkModal({
                     ? 'Verifying...'
                     : authStatus?.mode === 'claim'
                       ? 'Set Passcode & Continue'
-                      : 'Continue to Upload'}
+                      : 'Enter Admin Panel'}
                 </button>
               </div>
             </form>
           ) : (
-            <form onSubmit={handlePublishSubmit} className="p-6 space-y-4">
-              {/* Upload Method Switcher */}
+            <div className="p-6 space-y-5">
+              {/* Top Admin Panel View Switcher */}
               <div className="grid grid-cols-2 gap-1 p-1 bg-neutral-100 rounded-xl border border-neutral-200">
                 <button
                   type="button"
                   disabled={isUploading}
                   onClick={() => {
-                    setPublishTab('file');
-                    setUploadError(null);
+                    setAdminTab('publish');
+                    setManageError(null);
+                    setManageNotice(null);
                   }}
                   className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                    publishTab === 'file'
+                    adminTab === 'publish'
                       ? 'bg-white text-neutral-950 shadow-xs'
                       : 'text-neutral-600 hover:text-neutral-950'
                   }`}
                 >
-                  <Zap className="w-3.5 h-3.5" />
-                  Fast APK Upload
+                  <Upload className="w-3.5 h-3.5" />
+                  Publish Update
                 </button>
                 <button
                   type="button"
                   disabled={isUploading}
                   onClick={() => {
-                    setPublishTab('link');
+                    setAdminTab('manage');
                     setUploadError(null);
                   }}
                   className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                    publishTab === 'link'
+                    adminTab === 'manage'
                       ? 'bg-white text-neutral-950 shadow-xs'
                       : 'text-neutral-600 hover:text-neutral-950'
                   }`}
                 >
-                  <Link2 className="w-3.5 h-3.5" />
-                  GitHub / Direct Link
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Manage Updates ({releases.length})
                 </button>
               </div>
 
-              {capabilities?.storageMode === 'ephemeral-vercel' && (
-                <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 text-xs text-neutral-700 leading-relaxed">
-                  <strong className="text-neutral-950">Vercel Storage Tip:</strong> Link a{' '}
-                  <strong>Vercel Blob</strong> store in your Vercel Dashboard (or paste a GitHub Release
-                  URL in the Link tab) so APK files persist across serverless deployments.
-                </div>
-              )}
+              {adminTab === 'publish' ? (
+                <form onSubmit={handlePublishSubmit} className="space-y-4">
+                  {/* Upload Method Switcher */}
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-neutral-100 rounded-xl border border-neutral-200">
+                    <button
+                      type="button"
+                      disabled={isUploading}
+                      onClick={() => {
+                        setPublishTab('file');
+                        setUploadError(null);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                        publishTab === 'file'
+                          ? 'bg-white text-neutral-950 shadow-xs'
+                          : 'text-neutral-600 hover:text-neutral-950'
+                      }`}
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      Fast APK Upload
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isUploading}
+                      onClick={() => {
+                        setPublishTab('link');
+                        setUploadError(null);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                        publishTab === 'link'
+                          ? 'bg-white text-neutral-950 shadow-xs'
+                          : 'text-neutral-600 hover:text-neutral-950'
+                      }`}
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      GitHub / Direct Link
+                    </button>
+                  </div>
 
-              {publishTab === 'file' ? (
-                <label
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragActive(true);
-                  }}
-                  onDragLeave={() => setDragActive(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDragActive(false);
-                    validateAndPickFile(e.dataTransfer.files?.[0]);
-                  }}
-                  className={`block border border-dashed rounded-xl p-5 text-center cursor-pointer transition-colors ${
-                    dragActive
-                      ? 'border-neutral-950 bg-neutral-100'
-                      : 'border-neutral-300 bg-neutral-50 hover:border-neutral-500'
-                  }`}
-                >
-                  <input
-                    type="file"
-                    accept=".apk,application/vnd.android.package-archive"
-                    className="sr-only"
-                    onChange={(e) => validateAndPickFile(e.target.files?.[0])}
-                  />
-                  {selectedFile ? (
-                    <div className="flex items-center justify-center gap-3 text-left">
-                      <FileArchive className="w-8 h-8 text-neutral-950 shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-neutral-950 truncate">
-                          {selectedFile.name}
-                        </div>
-                        <div className="text-xs font-mono tabular-nums text-neutral-500">
-                          {formatBytes(selectedFile.size)} ·{' '}
-                          {capabilities?.storageMode === 'vercel-blob'
-                            ? 'Direct Edge Multipart'
-                            : '4x Parallel Chunked Transfer'}
-                        </div>
-                      </div>
+                  {capabilities?.storageMode === 'ephemeral-vercel' && (
+                    <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 text-xs text-neutral-700 leading-relaxed">
+                      <strong className="text-neutral-950">Vercel Storage Tip:</strong> Link a{' '}
+                      <strong>Vercel Blob</strong> store in your Vercel Dashboard (or paste a GitHub Release
+                      URL in the Link tab) so APK files persist across serverless deployments.
                     </div>
+                  )}
+
+                  {publishTab === 'file' ? (
+                    <label
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragActive(true);
+                      }}
+                      onDragLeave={() => setDragActive(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragActive(false);
+                        validateAndPickFile(e.dataTransfer.files?.[0]);
+                      }}
+                      className={`block border border-dashed rounded-xl p-5 text-center cursor-pointer transition-colors ${
+                        dragActive
+                          ? 'border-neutral-950 bg-neutral-100'
+                          : 'border-neutral-300 bg-neutral-50 hover:border-neutral-500'
+                      }`}
+                    >
+                      <input
+                        type="file"
+                        accept=".apk,application/vnd.android.package-archive"
+                        className="sr-only"
+                        onChange={(e) => validateAndPickFile(e.target.files?.[0])}
+                      />
+                      {selectedFile ? (
+                        <div className="flex items-center justify-center gap-3 text-left">
+                          <FileArchive className="w-8 h-8 text-neutral-950 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-neutral-950 truncate">
+                              {selectedFile.name}
+                            </div>
+                            <div className="text-xs font-mono tabular-nums text-neutral-500">
+                              {formatBytes(selectedFile.size)} ·{' '}
+                              {capabilities?.storageMode === 'vercel-blob'
+                                ? 'Direct Edge Multipart'
+                                : '4x Parallel Chunked Transfer'}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <Upload className="w-6 h-6 text-neutral-700 mx-auto" />
+                          <div className="text-sm font-semibold text-neutral-950">
+                            Drop your .apk file here or click to browse
+                          </div>
+                          <div className="text-xs text-neutral-500">
+                            {capabilities?.storageMode === 'vercel-blob'
+                              ? 'Direct browser-to-edge multipart upload up to 250 MB'
+                              : '4x parallel 2 MB chunk streams · Single-pass SHA-256 verification'}
+                          </div>
+                        </div>
+                      )}
+                    </label>
                   ) : (
-                    <div className="space-y-1.5">
-                      <Upload className="w-6 h-6 text-neutral-700 mx-auto" />
-                      <div className="text-sm font-semibold text-neutral-950">
-                        Drop your .apk file here or click to browse
+                    <div className="space-y-3 p-4 rounded-xl bg-neutral-50 border border-neutral-200">
+                      <div>
+                        <label htmlFor="external-apk-url" className="block text-xs font-medium text-neutral-700 mb-1">
+                          Public HTTPS APK Download Link (e.g. GitHub Release asset)
+                        </label>
+                        <input
+                          id="external-apk-url"
+                          type="url"
+                          required
+                          value={externalUrl}
+                          onChange={(e) => setExternalUrl(e.target.value)}
+                          placeholder="https://github.com/username/repo/releases/download/v1.1.0/Message_Go.apk"
+                          className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                        />
                       </div>
-                      <div className="text-xs text-neutral-500">
-                        {capabilities?.storageMode === 'vercel-blob'
-                          ? 'Direct browser-to-edge multipart upload up to 250 MB'
-                          : '4x parallel 2 MB chunk streams · Single-pass SHA-256 verification'}
+                      <div>
+                        <label htmlFor="external-size" className="block text-xs font-medium text-neutral-700 mb-1">
+                          File Size MB (optional)
+                        </label>
+                        <input
+                          id="external-size"
+                          type="number"
+                          min="0.1"
+                          step="0.1"
+                          value={externalSizeMb}
+                          onChange={(e) => setExternalSizeMb(e.target.value)}
+                          placeholder="24.5"
+                          className="w-full px-3 py-2 text-xs font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                        />
                       </div>
                     </div>
                   )}
-                </label>
-              ) : (
-                <div className="space-y-3 p-4 rounded-xl bg-neutral-50 border border-neutral-200">
+
                   <div>
-                    <label htmlFor="external-apk-url" className="block text-xs font-medium text-neutral-700 mb-1">
-                      Public HTTPS APK Download Link (e.g. GitHub Release asset)
+                    <label htmlFor="apk-download-filename" className="block text-xs font-medium text-neutral-700 mb-1">
+                      Download Filename (stays identical across updates)
                     </label>
                     <input
-                      id="external-apk-url"
-                      type="url"
+                      id="apk-download-filename"
+                      type="text"
                       required
-                      value={externalUrl}
-                      onChange={(e) => setExternalUrl(e.target.value)}
-                      placeholder="https://github.com/username/repo/releases/download/v1.1.0/Message_Go.apk"
-                      className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                      value={downloadFilename}
+                      onChange={(e) => setDownloadFilename(e.target.value)}
+                      placeholder="Message_Go.apk"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
                     />
+                    <p className="mt-1 text-[11px] text-neutral-500">
+                      Every user downloads this exact filename (<code className="font-mono text-neutral-700">{canonicalFilename}</code>) even when you publish newer versions.
+                    </p>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label htmlFor="external-filename" className="block text-xs font-medium text-neutral-700 mb-1">
-                        Display Filename (optional)
+                      <label htmlFor="apk-version" className="block text-xs font-medium text-neutral-700 mb-1">
+                        Version
                       </label>
                       <input
-                        id="external-filename"
+                        id="apk-version"
                         type="text"
-                        value={externalFilename}
-                        onChange={(e) => setExternalFilename(e.target.value)}
-                        placeholder="Message_Go_v1.1.0.apk"
-                        className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                        required
+                        value={version}
+                        onChange={(e) => setVersion(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
                       />
                     </div>
                     <div>
-                      <label htmlFor="external-size" className="block text-xs font-medium text-neutral-700 mb-1">
-                        File Size MB (optional)
+                      <label htmlFor="apk-edition" className="block text-xs font-medium text-neutral-700 mb-1">
+                        Edition
                       </label>
                       <input
-                        id="external-size"
-                        type="number"
-                        min="0.1"
-                        step="0.1"
-                        value={externalSizeMb}
-                        onChange={(e) => setExternalSizeMb(e.target.value)}
-                        placeholder="24.5"
-                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                        id="apk-edition"
+                        type="text"
+                        required
+                        value={edition}
+                        onChange={(e) => setEdition(e.target.value)}
+                        className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="apk-android" className="block text-xs font-medium text-neutral-700 mb-1">
+                        Min Android
+                      </label>
+                      <input
+                        id="apk-android"
+                        type="text"
+                        required
+                        value={minAndroid}
+                        onChange={(e) => setMinAndroid(e.target.value)}
+                        className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
                       />
                     </div>
                   </div>
-                </div>
-              )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label htmlFor="apk-version" className="block text-xs font-medium text-neutral-700 mb-1">
-                    Version
-                  </label>
-                  <input
-                    id="apk-version"
-                    type="text"
-                    required
-                    value={version}
-                    onChange={(e) => setVersion(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="apk-edition" className="block text-xs font-medium text-neutral-700 mb-1">
-                    Edition
-                  </label>
-                  <input
-                    id="apk-edition"
-                    type="text"
-                    required
-                    value={edition}
-                    onChange={(e) => setEdition(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="apk-android" className="block text-xs font-medium text-neutral-700 mb-1">
-                    Min Android
-                  </label>
-                  <input
-                    id="apk-android"
-                    type="text"
-                    required
-                    value={minAndroid}
-                    onChange={(e) => setMinAndroid(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="apk-notes" className="block text-xs font-medium text-neutral-700 mb-1">
-                  Release Notes
-                </label>
-                <textarea
-                  id="apk-notes"
-                  rows={2}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950 resize-none"
-                />
-              </div>
-
-              {isUploading && (
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-mono tabular-nums text-neutral-700">
-                    <span className="truncate pr-2">{uploadStage}</span>
-                    <span className="shrink-0">
-                      {uploadSpeedMbps ? `${uploadSpeedMbps} · ` : ''}
-                      {uploadPercent}%
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 bg-neutral-200 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-neutral-950 transition-all duration-150"
-                      style={{ width: `${uploadPercent}%` }}
+                  <div>
+                    <label htmlFor="apk-notes" className="block text-xs font-medium text-neutral-700 mb-1">
+                      Release Notes
+                    </label>
+                    <textarea
+                      id="apk-notes"
+                      rows={2}
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950 resize-none"
                     />
                   </div>
+
+                  {isUploading && (
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between text-xs font-mono tabular-nums text-neutral-700">
+                        <span className="truncate pr-2">{uploadStage}</span>
+                        <span className="shrink-0">
+                          {uploadSpeedMbps ? `${uploadSpeedMbps} · ` : ''}
+                          {uploadPercent}%
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 bg-neutral-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-neutral-950 transition-all duration-150"
+                          style={{ width: `${uploadPercent}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {uploadError && (
+                    <p className="text-xs text-red-600 font-medium" role="alert">
+                      {uploadError}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-end gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={handleCancelOrClose}
+                      className="px-4 py-2 text-sm font-medium text-neutral-700 hover:text-neutral-950 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={
+                        isUploading ||
+                        (publishTab === 'file' ? !selectedFile : !externalUrl.trim())
+                      }
+                      className="px-5 py-2 text-sm font-medium bg-neutral-950 text-white rounded-lg hover:bg-neutral-800 disabled:opacity-45 cursor-pointer"
+                    >
+                      {isUploading ? 'Publishing...' : 'Publish Latest APK'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-neutral-50 border border-neutral-200">
+                    <div>
+                      <div className="text-xs font-semibold text-neutral-950">
+                        Stored Releases ({releases.length})
+                      </div>
+                      <div className="text-xs text-neutral-500">
+                        {olderCount > 0
+                          ? `${olderCount} older ${olderCount === 1 ? 'update' : 'updates'} hidden from public download buttons.`
+                          : 'Only the latest update is stored.'}
+                      </div>
+                    </div>
+                    {olderCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={pruningOlder || deletingId !== null}
+                        onClick={handlePruneAllOlder}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-neutral-950 text-white rounded-lg hover:bg-neutral-800 disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {pruningOlder ? 'Deleting...' : `Delete All Older (${olderCount})`}
+                      </button>
+                    )}
+                  </div>
+
+                  {manageError && (
+                    <p className="text-xs text-red-600 font-medium" role="alert">
+                      {manageError}
+                    </p>
+                  )}
+                  {manageNotice && (
+                    <p className="text-xs text-neutral-700 font-medium" role="status">
+                      {manageNotice}
+                    </p>
+                  )}
+
+                  {releases.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-neutral-500 border border-dashed border-neutral-300 rounded-xl">
+                      No APK builds have been published yet. Switch to Publish Update to upload your first APK.
+                    </div>
+                  ) : (
+                    <div className="border border-neutral-200 rounded-xl divide-y divide-neutral-200">
+                      {releases.map((rel, index) => {
+                        const isLatestItem = index === 0;
+                        return (
+                          <div
+                            key={rel.id}
+                            className="p-3.5 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold text-neutral-950">
+                                <span className="font-mono tabular-nums">v{rel.version}</span>
+                                <span aria-hidden="true" className="text-neutral-400">·</span>
+                                <span className={isLatestItem ? 'text-neutral-950' : 'text-neutral-500'}>
+                                  {isLatestItem ? 'Latest · Active' : 'Older Update'}
+                                </span>
+                                <span aria-hidden="true" className="text-neutral-400">·</span>
+                                <span className="font-mono font-normal text-neutral-600 truncate">
+                                  {rel.originalFilename}
+                                </span>
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 text-[11px] font-mono tabular-nums text-neutral-500">
+                                <span>{rel.sizeBytes > 0 ? formatBytes(rel.sizeBytes) : 'External'}</span>
+                                <span>·</span>
+                                <span>{formatDate(rel.uploadedAt)}</span>
+                                <span>·</span>
+                                <span>{rel.downloads} downloads</span>
+                              </div>
+                            </div>
+
+                            {!isLatestItem && (
+                              <button
+                                type="button"
+                                disabled={deletingId === rel.id || pruningOlder}
+                                onClick={() => handleDeleteSingle(rel.id)}
+                                aria-label={`Delete older version ${rel.version}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:text-red-600 border border-neutral-200 rounded-lg hover:border-red-200 transition-colors cursor-pointer disabled:opacity-40 shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                {deletingId === rel.id ? 'Removing...' : 'Delete'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={handleCancelOrClose}
+                      className="px-4 py-2 text-sm font-medium text-neutral-700 hover:text-neutral-950 cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
                 </div>
               )}
-
-              {uploadError && (
-                <p className="text-xs text-red-600 font-medium" role="alert">
-                  {uploadError}
-                </p>
-              )}
-
-              <div className="flex items-center justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={handleCancelOrClose}
-                  className="px-4 py-2 text-sm font-medium text-neutral-700 hover:text-neutral-950 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={
-                    isUploading ||
-                    (publishTab === 'file' ? !selectedFile : !externalUrl.trim())
-                  }
-                  className="px-5 py-2 text-sm font-medium bg-neutral-950 text-white rounded-lg hover:bg-neutral-800 disabled:opacity-45 cursor-pointer"
-                >
-                  {isUploading ? 'Publishing...' : 'Publish Free APK'}
-                </button>
-              </div>
-            </form>
+            </div>
           )}
         </div>
       </div>

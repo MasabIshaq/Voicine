@@ -229,7 +229,7 @@ function resolveChunkDir(uploadId: string): string | null {
   return resolved;
 }
 
-function sanitizeDownloadFilename(rawName: string, version: string, edition: string): string {
+function sanitizeDownloadFilename(rawName: string): string {
   const cleaned = path
     .basename(rawName)
     .replace(/[^a-zA-Z0-9._-]/g, '_')
@@ -237,9 +237,7 @@ function sanitizeDownloadFilename(rawName: string, version: string, edition: str
   if (cleaned.toLowerCase().endsWith('.apk') && cleaned.length > 4) {
     return cleaned;
   }
-  const safeVer = version.replace(/[^a-zA-Z0-9._-]/g, '') || '1.1.0';
-  const safeEd = edition.replace(/[^a-zA-Z0-9._-]/g, '') || 'Nandbox';
-  return `Message_Go_v${safeVer}_${safeEd}.apk`;
+  return 'Message_Go.apk';
 }
 
 function sanitizeText(value: unknown, fallback: string, maxLen: number): string {
@@ -482,13 +480,15 @@ export function createExpressApp() {
   // Public release catalog + hosting capability info
   app.get('/api/releases', async (req, res) => {
     const all = await readReleases(req);
-    const releases = all.filter((rel) => {
-      if (rel.sourceType === 'blob' || rel.sourceType === 'external') {
-        return Boolean(rel.externalUrl);
-      }
-      const target = resolveUploadPath(rel.storedFilename);
-      return target !== null && fs.existsSync(target);
-    });
+    const releases = all
+      .filter((rel) => {
+        if (rel.sourceType === 'blob' || rel.sourceType === 'external') {
+          return Boolean(rel.externalUrl);
+        }
+        const target = resolveUploadPath(rel.storedFilename);
+        return target !== null && fs.existsSync(target);
+      })
+      .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
 
     res.json({
       app: {
@@ -613,7 +613,12 @@ export function createExpressApp() {
         800,
       );
 
-      const cleanOriginal = sanitizeDownloadFilename(session.originalFilename, version, edition);
+      const existing = await readReleases(req);
+      const requestedFilename =
+        typeof req.body?.downloadFilename === 'string' && req.body.downloadFilename.trim()
+          ? req.body.downloadFilename.trim()
+          : existing[0]?.originalFilename || session.originalFilename;
+      const cleanOriginal = sanitizeDownloadFilename(requestedFilename);
 
       const release: ApkRelease = {
         id: crypto.randomUUID(),
@@ -632,7 +637,6 @@ export function createExpressApp() {
         uploadedAt: new Date().toISOString(),
       };
 
-      const existing = await readReleases(req);
       await writeReleases([release, ...existing], req);
 
       res.status(201).json({ release });
@@ -674,7 +678,8 @@ export function createExpressApp() {
           return {
             allowedContentTypes: ['application/vnd.android.package-archive', 'application/octet-stream'],
             maximumSizeInBytes: MAX_APK_BYTES,
-            addRandomSuffix: true,
+            addRandomSuffix: false,
+            allowOverwrite: true,
           };
         },
         onUploadCompleted: async () => {
@@ -710,7 +715,8 @@ export function createExpressApp() {
         operation: 'put',
         pathname,
         access: 'public',
-        addRandomSuffix: true,
+        addRandomSuffix: false,
+        allowOverwrite: true,
       });
       const parsed = new URL(presignedUrl);
       const delegationToken = parsed.searchParams.get('vercel-blob-delegation') ?? '';
@@ -744,7 +750,9 @@ export function createExpressApp() {
     }
 
     const blobUrl = typeof req.body?.blobUrl === 'string' ? req.body.blobUrl.trim() : '';
-    const originalFilename = typeof req.body?.originalFilename === 'string' ? req.body.originalFilename.trim() : 'Message_Go.apk';
+    const originalFilename = typeof req.body?.originalFilename === 'string' ? req.body.originalFilename.trim() : '';
+    const requestedDownloadFilename =
+      typeof req.body?.downloadFilename === 'string' ? req.body.downloadFilename.trim() : '';
     const sha256 = typeof req.body?.sha256 === 'string' ? req.body.sha256.trim() : '';
 
     if (!blobUrl || !blobUrl.startsWith('https://')) {
@@ -763,6 +771,11 @@ export function createExpressApp() {
         800,
       );
 
+      const existing = await readReleases(req);
+      const cleanOriginal = sanitizeDownloadFilename(
+        requestedDownloadFilename || existing[0]?.originalFilename || originalFilename || 'Message_Go.apk',
+      );
+
       const release: ApkRelease = {
         id: crypto.randomUUID(),
         appName: 'Message Go',
@@ -770,7 +783,7 @@ export function createExpressApp() {
         version,
         edition,
         minAndroid,
-        originalFilename: sanitizeDownloadFilename(originalFilename, version, edition),
+        originalFilename: cleanOriginal,
         storedFilename: blobMeta.pathname,
         externalUrl: blobMeta.downloadUrl || blobMeta.url,
         sourceType: 'blob',
@@ -781,7 +794,6 @@ export function createExpressApp() {
         uploadedAt: new Date().toISOString(),
       };
 
-      const existing = await readReleases(req);
       await writeReleases([release, ...existing], req);
       res.status(201).json({ release });
     } catch (err) {
@@ -808,11 +820,12 @@ export function createExpressApp() {
       800,
     );
 
-    const parsedPathName = path.basename(new URL(safeUrl).pathname) || `Message_Go_v${version}_${edition}.apk`;
+    const existing = await readReleases(req);
+    const parsedPathName = path.basename(new URL(safeUrl).pathname) || existing[0]?.originalFilename || 'Message_Go.apk';
     const filenameInput = typeof req.body?.filename === 'string' && req.body.filename.trim()
       ? req.body.filename.trim()
-      : parsedPathName;
-    const cleanFilename = sanitizeDownloadFilename(filenameInput, version, edition);
+      : existing[0]?.originalFilename || parsedPathName;
+    const cleanFilename = sanitizeDownloadFilename(filenameInput);
 
     const sizeMb = Number(req.body?.sizeMb);
     const sizeBytes = Number.isFinite(sizeMb) && sizeMb > 0 ? Math.round(sizeMb * 1024 * 1024) : 0;
@@ -836,7 +849,6 @@ export function createExpressApp() {
       uploadedAt: new Date().toISOString(),
     };
 
-    const existing = await readReleases(req);
     await writeReleases([release, ...existing], req);
     res.status(201).json({ release });
   });
@@ -876,8 +888,13 @@ export function createExpressApp() {
           800,
         );
 
+        const existing = await readReleases(req);
         const sha256 = await computeFileSha256(resolvedFile);
-        const cleanOriginal = sanitizeDownloadFilename(req.file.originalname, version, edition);
+        const requestedName =
+          typeof req.body?.downloadFilename === 'string' && req.body.downloadFilename.trim()
+            ? req.body.downloadFilename.trim()
+            : existing[0]?.originalFilename || req.file.originalname;
+        const cleanOriginal = sanitizeDownloadFilename(requestedName);
 
         const release: ApkRelease = {
           id: crypto.randomUUID(),
@@ -896,7 +913,6 @@ export function createExpressApp() {
           uploadedAt: new Date().toISOString(),
         };
 
-        const existing = await readReleases(req);
         await writeReleases([release, ...existing], req);
         res.status(201).json({ release });
       } catch (processErr) {
@@ -907,6 +923,37 @@ export function createExpressApp() {
         res.status(500).json({ error: msg });
       }
     });
+  });
+
+  // Admin-only: Delete all older updates while keeping the latest release active
+  app.post('/api/releases/prune-older', requirePublisher, async (req, res) => {
+    const releases = (await readReleases(req)).sort(
+      (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
+    );
+    if (releases.length <= 1) {
+      res.json({ deletedCount: 0, latest: releases[0] ?? null });
+      return;
+    }
+
+    const [latestRelease, ...olderReleases] = releases;
+    await writeReleases(latestRelease ? [latestRelease] : [], req);
+
+    for (const removed of olderReleases) {
+      if (removed.sourceType === 'blob' && removed.externalUrl && HAS_VERCEL_BLOB) {
+        try {
+          await del(removed.externalUrl, { ...blobAuthOptions(req) });
+        } catch {
+          // Blob may already be removed
+        }
+      } else if (removed.sourceType === 'local' && removed.storedFilename) {
+        const filePath = resolveUploadPath(removed.storedFilename);
+        if (filePath && fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      }
+    }
+
+    res.json({ deletedCount: olderReleases.length, latest: latestRelease ?? null });
   });
 
   app.delete('/api/releases/:id', requirePublisher, async (req, res) => {
@@ -941,7 +988,9 @@ export function createExpressApp() {
 
   async function handleApkDownload(req: Request, res: Response): Promise<void> {
     const requestedId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
-    const releases = await readReleases(req);
+    const releases = (await readReleases(req)).sort(
+      (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
+    );
     const target = requestedId
       ? releases.find((r) => r.id === requestedId)
       : releases[0];
@@ -972,7 +1021,7 @@ export function createExpressApp() {
     target.downloads += 1;
     await writeReleases(releases, req);
 
-    const downloadName = sanitizeDownloadFilename(target.originalFilename, target.version, target.edition);
+    const downloadName = sanitizeDownloadFilename(target.originalFilename);
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
     res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');

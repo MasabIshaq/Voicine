@@ -130,15 +130,42 @@ export default function App() {
     if (res.status === 401) {
       setPublisherToken(null);
       setUploadModalOpen(true);
-      return;
+      throw new Error('Admin session expired. Please sign in again.');
     }
-    if (res.ok) {
-      setReleases((prev) => {
-        const next = prev.filter((r) => r.id !== id);
-        setLatest(next[0] ?? null);
-        return next;
-      });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error || 'Could not remove release.');
     }
+    setReleases((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      setLatest(next[0] ?? null);
+      return next;
+    });
+  }
+
+  async function handlePruneOlder() {
+    if (!publisherToken) return;
+    const res = await fetch('/api/releases/prune-older', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${publisherToken}`,
+      },
+    });
+    if (res.status === 401) {
+      setPublisherToken(null);
+      setUploadModalOpen(true);
+      throw new Error('Admin session expired. Please sign in again.');
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      latest?: ApkRelease | null;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not delete older updates.');
+    }
+    const nextLatest = data.latest ?? null;
+    setLatest(nextLatest);
+    setReleases(nextLatest ? [nextLatest] : []);
   }
 
   function handleDownloadTriggered(id: string) {
@@ -205,14 +232,14 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   {latest ? (
                     <a
-                      href={`/api/apk/download/${encodeURIComponent(latest.id)}`}
+                      href="/api/apk/download"
                       onClick={() => handleDownloadTriggered(latest.id)}
                       className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap"
                     >
                       <Download className="w-4 h-4" />
                       {latest.sizeBytes > 0
-                        ? `Download APK Free (${formatBytes(latest.sizeBytes)})`
-                        : 'Download APK Free'}
+                        ? `Download APK v${latest.version} Free (${formatBytes(latest.sizeBytes)})`
+                        : `Download APK v${latest.version} Free`}
                     </a>
                   ) : (
                     <button
@@ -231,7 +258,7 @@ export default function App() {
                     className="inline-flex items-center gap-2 px-5 py-3.5 text-sm font-medium text-neutral-950 bg-white border border-neutral-300 rounded-xl hover:bg-neutral-100 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <Upload className="w-4 h-4" />
-                    {latest ? 'Update APK' : 'Publisher Upload'}
+                    Admin Panel
                   </button>
                 </div>
               </div>
@@ -321,13 +348,10 @@ export default function App() {
 
         {/* Public Free APK Distribution & Release Hub */}
         <ReleaseArchiveSection
-          releases={releases}
           latest={latest}
           loading={loading}
           error={error}
-          token={publisherToken}
           onOpenUpload={() => setUploadModalOpen(true)}
-          onDeleteRelease={handleDeleteRelease}
           onDownloadTriggered={handleDownloadTriggered}
         />
 
@@ -407,7 +431,7 @@ export default function App() {
               onClick={() => setUploadModalOpen(true)}
               className="hover:text-neutral-950 transition-colors cursor-pointer"
             >
-              Manage APK
+              Admin Panel
             </button>
           </div>
         </div>
@@ -417,9 +441,13 @@ export default function App() {
         isOpen={uploadModalOpen}
         token={publisherToken}
         capabilities={capabilities}
+        releases={releases}
+        latest={latest}
         onAuthenticated={setPublisherToken}
         onClose={() => setUploadModalOpen(false)}
         onUploaded={handleUploaded}
+        onDeleteRelease={handleDeleteRelease}
+        onPruneOlder={handlePruneOlder}
       />
     </div>
   );
