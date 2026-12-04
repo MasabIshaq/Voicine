@@ -348,6 +348,7 @@ export default function App() {
 
         {/* Public Free APK Distribution & Release Hub */}
         <ReleaseArchiveSection
+          releases={releases}
           latest={latest}
           loading={loading}
           error={error}

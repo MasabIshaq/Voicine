@@ -893,7 +893,7 @@ export function UploadApkModal({
                       </div>
                       <div className="text-xs text-neutral-500">
                         {olderCount > 0
-                          ? `${olderCount} older ${olderCount === 1 ? 'update' : 'updates'} hidden from public download buttons.`
+                          ? `${olderCount} older ${olderCount === 1 ? 'version' : 'versions'} listed below the latest release until deleted.`
                           : 'Only the latest update is stored.'}
                       </div>
                     </div>

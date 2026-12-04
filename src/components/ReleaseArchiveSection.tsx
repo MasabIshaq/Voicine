@@ -4,6 +4,7 @@ import type { ApkRelease } from '../types/release';
 import { formatBytes, formatDate } from '../types/release';
 
 interface ReleaseArchiveSectionProps {
+  releases: ApkRelease[];
   latest: ApkRelease | null;
   loading: boolean;
   error: string | null;
@@ -16,6 +17,7 @@ function isHexSha256(value: string): boolean {
 }
 
 export function ReleaseArchiveSection({
+  releases,
   latest,
   loading,
   error,
@@ -23,6 +25,7 @@ export function ReleaseArchiveSection({
   onDownloadTriggered,
 }: ReleaseArchiveSectionProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const olderReleases = latest ? releases.filter((rel) => rel.id !== latest.id) : [];
 
   async function handleCopySha(id: string, sha256: string) {
     try {
@@ -99,81 +102,132 @@ export function ReleaseArchiveSection({
             </button>
           </div>
         ) : (
-          <div className="bg-white border border-neutral-200 rounded-2xl p-6 sm:p-8">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8">
-              <div className="space-y-3 min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-500">
-                  <span className="font-semibold text-neutral-950">Latest Free Release</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">v{latest.version}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{latest.edition} Edition</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Built by {latest.builder}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{latest.minAndroid}</span>
-                </div>
-
-                <h3 className="font-display text-2xl font-bold text-neutral-950 truncate">
-                  {latest.originalFilename}
-                </h3>
-
-                <p className="text-sm text-neutral-600 leading-relaxed max-w-2xl">
-                  {latest.notes}
-                </p>
-
-                <div className="pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-neutral-600">
-                  <div className="flex items-center gap-1.5 font-mono tabular-nums">
-                    <FileArchive className="w-3.5 h-3.5 text-neutral-950" />
-                    <span>{latest.sizeBytes > 0 ? formatBytes(latest.sizeBytes) : 'External APK'}</span>
+          <div className="space-y-6">
+            <div className="bg-white border border-neutral-200 rounded-2xl p-6 sm:p-8">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+                <div className="space-y-3 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-500">
+                    <span className="font-semibold text-neutral-950">Latest Free Release</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">v{latest.version}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{latest.edition} Edition</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Built by {latest.builder}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{latest.minAndroid}</span>
                   </div>
-                  <div className="flex items-center gap-1.5 font-mono tabular-nums">
-                    <Download className="w-3.5 h-3.5 text-neutral-950" />
-                    <span>{latest.downloads.toLocaleString()} downloads</span>
-                  </div>
-                  {isHexSha256(latest.sha256) && (
-                    <div className="flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-neutral-950" />
-                      <span className="font-mono text-[11px] text-neutral-700 truncate max-w-[220px] sm:max-w-xs">
-                        SHA-256: {latest.sha256.slice(0, 16)}...{latest.sha256.slice(-8)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopySha(latest.id, latest.sha256)}
-                        aria-label="Copy full SHA-256 checksum"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium border border-neutral-200 rounded hover:bg-neutral-100 cursor-pointer"
-                      >
-                        {copiedId === latest.id ? (
-                          <>
-                            <Check className="w-3 h-3" />
-                            Copied
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            Copy
-                          </>
-                        )}
-                      </button>
+
+                  <h3 className="font-display text-2xl font-bold text-neutral-950 truncate">
+                    {latest.originalFilename}
+                  </h3>
+
+                  <p className="text-sm text-neutral-600 leading-relaxed max-w-2xl">
+                    {latest.notes}
+                  </p>
+
+                  <div className="pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-neutral-600">
+                    <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                      <FileArchive className="w-3.5 h-3.5 text-neutral-950" />
+                      <span>{latest.sizeBytes > 0 ? formatBytes(latest.sizeBytes) : 'External APK'}</span>
                     </div>
-                  )}
+                    <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                      <Download className="w-3.5 h-3.5 text-neutral-950" />
+                      <span>{latest.downloads.toLocaleString()} downloads</span>
+                    </div>
+                    {isHexSha256(latest.sha256) && (
+                      <div className="flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-neutral-950" />
+                        <span className="font-mono text-[11px] text-neutral-700 truncate max-w-[220px] sm:max-w-xs">
+                          SHA-256: {latest.sha256.slice(0, 16)}...{latest.sha256.slice(-8)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopySha(latest.id, latest.sha256)}
+                          aria-label="Copy full SHA-256 checksum"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium border border-neutral-200 rounded hover:bg-neutral-100 cursor-pointer"
+                        >
+                          {copiedId === latest.id ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              Copy
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
-                <a
-                  href="/api/apk/download"
-                  onClick={() => onDownloadTriggered(latest.id)}
-                  className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap"
-                >
-                  <Download className="w-4 h-4" />
-                  Download APK v{latest.version} Free
-                </a>
-                <span className="text-xs text-neutral-500 text-center lg:text-right">
-                  Published {formatDate(latest.uploadedAt)} · {latest.originalFilename}
-                </span>
+                <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
+                  <a
+                    href="/api/apk/download"
+                    onClick={() => onDownloadTriggered(latest.id)}
+                    className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download APK v{latest.version} Free
+                  </a>
+                  <span className="text-xs text-neutral-500 text-center lg:text-right">
+                    Published {formatDate(latest.uploadedAt)} · {latest.originalFilename}
+                  </span>
+                </div>
               </div>
             </div>
+
+            {olderReleases.length > 0 && (
+              <div className="bg-white border border-neutral-200 rounded-2xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between">
+                  <h4 className="text-sm font-semibold text-neutral-950">Older Versions</h4>
+                  <span className="text-xs font-mono tabular-nums text-neutral-500">
+                    {olderReleases.length} {olderReleases.length === 1 ? 'older build' : 'older builds'}
+                  </span>
+                </div>
+                <div className="divide-y divide-neutral-200">
+                  {olderReleases.map((rel) => (
+                    <div
+                      key={rel.id}
+                      className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-neutral-950">
+                          <span className="font-mono tabular-nums">v{rel.version}</span>
+                          <span aria-hidden="true" className="text-neutral-400">·</span>
+                          <span>{rel.edition} Edition</span>
+                          <span aria-hidden="true" className="text-neutral-400">·</span>
+                          <span className="text-xs font-normal text-neutral-500 truncate">
+                            {rel.originalFilename}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500 font-mono tabular-nums">
+                          <span>{rel.sizeBytes > 0 ? formatBytes(rel.sizeBytes) : 'External Link'}</span>
+                          <span>·</span>
+                          <span>{rel.minAndroid}</span>
+                          <span>·</span>
+                          <span>{formatDate(rel.uploadedAt)}</span>
+                          <span>·</span>
+                          <span>{rel.downloads.toLocaleString()} downloads</span>
+                        </div>
+                      </div>
+
+                      <a
+                        href={`/api/apk/download/${encodeURIComponent(rel.id)}`}
+                        onClick={() => onDownloadTriggered(rel.id)}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-neutral-950 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-100 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Download v{rel.version}
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
