@@ -5,16 +5,17 @@ import type { ApkRelease } from '../types/release';
 interface NavbarProps {
   latestRelease: ApkRelease | null;
   onOpenUpload: () => void;
+  onNavigateHome?: () => void;
 }
 
-export function Navbar({ latestRelease, onOpenUpload }: NavbarProps) {
+export function Navbar({ latestRelease, onOpenUpload, onNavigateHome }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const navLinks = [
-    { href: '#features', label: 'Features' },
-    { href: '#preview', label: 'UI Preview' },
-    { href: '#releases', label: 'Releases' },
-    { href: '#install', label: 'Install Guide' },
+    { href: '/#features', label: 'Features' },
+    { href: '/#preview', label: 'UI Preview' },
+    { href: '/#releases', label: 'Releases' },
+    { href: '/#install', label: 'Install Guide' },
   ];
 
   return (
@@ -22,7 +23,13 @@ export function Navbar({ latestRelease, onOpenUpload }: NavbarProps) {
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
         {/* Zone 1: Single text element wordmark */}
         <a
-          href="#"
+          href="/"
+          onClick={(e) => {
+            if (onNavigateHome) {
+              e.preventDefault();
+              onNavigateHome();
+            }
+          }}
           className="font-display text-lg font-bold tracking-tight text-neutral-950 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950"
         >
           Message Go
@@ -37,6 +44,7 @@ export function Navbar({ latestRelease, onOpenUpload }: NavbarProps) {
             <a
               key={link.href}
               href={link.href}
+              onClick={() => onNavigateHome?.()}
               className="hover:text-neutral-950 hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950"
             >
               {link.label}

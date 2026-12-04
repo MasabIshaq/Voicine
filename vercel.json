@@ -4,11 +4,19 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/api/(.*)",
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    },
+    {
+      "source": "/robots.txt",
+      "destination": "/api/robots"
+    },
+    {
+      "source": "/api/((?!sitemap|robots).*)",
       "destination": "/api/index"
     },
     {
-      "source": "/((?!assets/|api/).*)",
+      "source": "/((?!assets/|api/|sitemap\\.xml|robots\\.txt).*)",
       "destination": "/index.html"
     }
   ]

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import type { IncomingHttpHeaders } from 'node:http';
 import path from 'node:path';
 import { del, head, issueSignedToken, list, presignUrl, put } from '@vercel/blob';
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
@@ -65,13 +66,17 @@ const BLOB_STORE_ID = (
 ).trim();
 const HAS_VERCEL_BLOB = BLOB_TOKEN.length > 0 || BLOB_STORE_ID.length > 0;
 
-function blobAuthOptions(req?: Request): { token?: string; storeId?: string; oidcToken?: string } {
+function blobAuthOptions(
+  reqOrHeaders?: Request | IncomingHttpHeaders,
+): { token?: string; storeId?: string; oidcToken?: string } {
   if (BLOB_TOKEN.length > 0) return { token: BLOB_TOKEN };
   if (BLOB_STORE_ID.length > 0) {
-    const headerOidc =
-      typeof req?.headers['x-vercel-oidc-token'] === 'string'
-        ? req.headers['x-vercel-oidc-token'].trim()
-        : '';
+    const headers =
+      reqOrHeaders && 'headers' in reqOrHeaders && typeof reqOrHeaders.headers === 'object'
+        ? (reqOrHeaders as Request).headers
+        : (reqOrHeaders as IncomingHttpHeaders | undefined);
+    const rawOidc = headers?.['x-vercel-oidc-token'];
+    const headerOidc = typeof rawOidc === 'string' ? rawOidc.trim() : '';
     const envOidc = (process.env.VERCEL_OIDC_TOKEN ?? '').trim();
     const oidcToken = headerOidc || envOidc;
     return oidcToken ? { storeId: BLOB_STORE_ID, oidcToken } : { storeId: BLOB_STORE_ID };
@@ -286,10 +291,10 @@ function validateExternalApkUrl(rawUrl: string): string | null {
   }
 }
 
-async function readReleases(req?: Request): Promise<ApkRelease[]> {
+async function readReleases(reqOrHeaders?: Request | IncomingHttpHeaders): Promise<ApkRelease[]> {
   if (HAS_VERCEL_BLOB) {
     try {
-      const result = await list({ prefix: BLOB_RELEASES_PATH, limit: 1, ...blobAuthOptions(req) });
+      const result = await list({ prefix: BLOB_RELEASES_PATH, limit: 1, ...blobAuthOptions(reqOrHeaders) });
       const entry = result.blobs.find((b) => b.pathname === BLOB_RELEASES_PATH);
       if (!entry) return [];
       const res = await fetch(entry.url, { cache: 'no-store' });
@@ -1035,5 +1040,89 @@ export function createExpressApp() {
     void handleApkDownload(req, res);
   });
 
+  app.get(['/sitemap.xml', '/api/sitemap', '/api/sitemap.xml'], (req, res) => {
+    const origin = getPublicOriginFromHeaders(req.headers, req.protocol);
+    void renderSitemapXml(origin, req.headers).then((xml) => {
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.send(xml);
+    });
+  });
+
+  app.get(['/robots.txt', '/api/robots'], (req, res) => {
+    const origin = getPublicOriginFromHeaders(req.headers, req.protocol);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(`User-agent: *\nAllow: /\n\nSitemap: ${origin}/sitemap.xml\n`);
+  });
+
   return app;
+}
+
+export function getPublicOriginFromHeaders(
+  headers: IncomingHttpHeaders,
+  fallbackProtocol = 'https',
+): string {
+  const rawHost = headers['x-forwarded-host'] ?? headers.host ?? '';
+  const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost).split(',')[0].trim();
+  const safeHost = host.replace(/[^a-zA-Z0-9.:-]/g, '');
+
+  const rawProto = headers['x-forwarded-proto'];
+  const protoStr = Array.isArray(rawProto) ? rawProto[0] : rawProto;
+  const proto =
+    typeof protoStr === 'string' && protoStr.trim()
+      ? protoStr.split(',')[0].trim()
+      : fallbackProtocol || 'https';
+
+  if (safeHost) {
+    const scheme = proto === 'http' && (safeHost.startsWith('localhost') || safeHost.startsWith('127.0.0.1'))
+      ? 'http'
+      : proto === 'http'
+        ? 'http'
+        : 'https';
+    try {
+      return new URL(`${scheme}://${safeHost}`).origin;
+    } catch {
+      // Fall through to APP_URL
+    }
+  }
+
+  const configured = (process.env.APP_URL ?? '').trim().replace(/\/+$/, '');
+  if (configured.startsWith('https://') || configured.startsWith('http://')) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      // Fall through
+    }
+  }
+
+  return 'https://message-go.vercel.app';
+}
+
+export async function renderSitemapXml(
+  origin: string,
+  headers?: IncomingHttpHeaders,
+): Promise<string> {
+  const releases = (await readReleases(headers)).sort(
+    (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
+  );
+  const lastmodIso = releases[0]?.uploadedAt || new Date().toISOString();
+  const lastmodDate = lastmodIso.slice(0, 10);
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${origin}/</loc>
+    <lastmod>${lastmodDate}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>${origin}/sitemap</loc>
+    <lastmod>${lastmodDate}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+</urlset>
+`;
 }
