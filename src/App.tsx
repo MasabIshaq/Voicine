@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Download, Smartphone, Upload } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { ReleaseArchiveSection } from './components/ReleaseArchiveSection';
-import { SitemapPage } from './components/SitemapPage';
 import { UploadApkModal } from './components/UploadApkModal';
 import { WhatsAppPreviewPhone } from './components/WhatsAppPreviewPhone';
 import type { ApkRelease, ReleasesResponse, ServerCapabilities } from './types/release';
@@ -92,26 +91,6 @@ export default function App() {
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [publisherToken, setPublisherToken] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
-  const [pathname, setPathname] = useState<string>(() =>
-    typeof window !== 'undefined' ? window.location.pathname : '/',
-  );
-
-  useEffect(() => {
-    const onPopState = () => {
-      setPathname(window.location.pathname);
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  const navigateTo = useCallback((nextPath: string) => {
-    if (typeof window === 'undefined') return;
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState({}, '', nextPath);
-      setPathname(nextPath);
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
 
   const loadReleases = useCallback(async () => {
     try {
@@ -198,25 +177,14 @@ export default function App() {
     }, 600);
   }
 
-  const isSitemapRoute = pathname === '/sitemap' || pathname === '/sitemap.html';
-
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-950">
       <Navbar
         latestRelease={latest}
         onOpenUpload={() => setUploadModalOpen(true)}
-        onNavigateHome={isSitemapRoute ? () => navigateTo('/') : undefined}
       />
 
       <main className="flex-1">
-        {isSitemapRoute ? (
-          <SitemapPage
-            latest={latest}
-            releases={releases}
-            onNavigateHome={() => navigateTo('/')}
-          />
-        ) : (
-          <>
         {/* Hero Section */}
         <section className="pt-12 pb-16 sm:pt-16 sm:pb-20">
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
@@ -437,8 +405,6 @@ export default function App() {
             </div>
           </div>
         </section>
-          </>
-        )}
       </main>
 
       {/* Quiet Editorial Footer */}
@@ -467,42 +433,21 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-6 text-xs font-medium text-neutral-600">
             <a
               href="/#features"
-              onClick={() => isSitemapRoute && navigateTo('/')}
               className="hover:text-neutral-950 transition-colors"
             >
               Features
             </a>
             <a
               href="/#preview"
-              onClick={() => isSitemapRoute && navigateTo('/')}
               className="hover:text-neutral-950 transition-colors"
             >
               UI Preview
             </a>
             <a
               href="/#releases"
-              onClick={() => isSitemapRoute && navigateTo('/')}
               className="hover:text-neutral-950 transition-colors"
             >
               APK Download
-            </a>
-            <a
-              href="/sitemap"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo('/sitemap');
-              }}
-              className="hover:text-neutral-950 transition-colors"
-            >
-              Sitemap
-            </a>
-            <a
-              href="/sitemap.xml"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-neutral-950 transition-colors font-mono"
-            >
-              sitemap.xml
             </a>
             <button
               type="button"

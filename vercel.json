@@ -4,19 +4,15 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/sitemap.xml",
-      "destination": "/api/sitemap"
-    },
-    {
       "source": "/robots.txt",
       "destination": "/api/robots"
     },
     {
-      "source": "/api/((?!sitemap|robots).*)",
+      "source": "/api/((?!robots).*)",
       "destination": "/api/index"
     },
     {
-      "source": "/((?!assets/|api/|sitemap\\.xml|robots\\.txt|favicon\\.ico|favicon-(?:dark-)?[0-9x]+\\.png|apple-touch-icon\\.png|logo(?:-dark)?\\.png|site\\.webmanifest).*)",
+      "source": "/((?!assets/|api/|robots\\.txt|favicon\\.ico|favicon-(?:dark-)?[0-9x]+\\.png|apple-touch-icon\\.png|logo(?:-dark)?\\.png|site\\.webmanifest).*)",
       "destination": "/index.html"
     }
   ]
