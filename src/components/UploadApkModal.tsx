@@ -137,8 +137,9 @@ export function UploadApkModal({
     e.preventDefault();
     setAuthError(null);
     const trimmed = passcode.trim();
-    if (trimmed.length < 4) {
-      setAuthError('Passcode must be at least 4 characters.');
+    const minLen = authStatus?.mode === 'claim' ? 6 : 4;
+    if (trimmed.length < minLen) {
+      setAuthError(`Passcode must be at least ${minLen} characters.`);
       return;
     }
 
@@ -380,6 +381,152 @@ export function UploadApkModal({
     return regData.release;
   }
 
+  async function uploadCloudflareR2Multipart(file: File, authToken: string): Promise<ApkRelease> {
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setUploadStage('Initializing Cloudflare R2 multipart upload...');
+    const initRes = await fetch('/api/apk/r2/init', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({
+        filename: file.name,
+        downloadFilename: canonicalFilename,
+        totalSize: file.size,
+      }),
+      signal: controller.signal,
+    });
+
+    const initData = (await initRes.json().catch(() => ({}))) as {
+      uploadId?: string;
+      key?: string;
+      chunkSize?: number;
+      error?: string;
+    };
+    if (!initRes.ok || !initData.uploadId || !initData.key) {
+      throw new Error(initData.error || 'Could not start Cloudflare R2 upload.');
+    }
+
+    const { uploadId, key } = initData;
+    const partSize = initData.chunkSize || 8 * 1024 * 1024;
+    const totalParts = Math.max(1, Math.ceil(file.size / partSize));
+    const workerCount = Math.min(3, totalParts);
+    const uploadedParts: Array<{ partNumber: number; etag: string }> = [];
+    const startTime = performance.now();
+    let uploadedBytes = 0;
+    let nextIndex = 0;
+
+    setUploadStage(`Uploading to R2 via ${workerCount} concurrent ${workerCount === 1 ? 'stream' : 'streams'}...`);
+    const sha256Promise = computeBrowserSha256(file);
+
+    async function uploadSingleR2Part(partIndex: number): Promise<void> {
+      const partNumber = partIndex + 1;
+      const start = partIndex * partSize;
+      const end = Math.min(file.size, start + partSize);
+      const slice = file.slice(start, end);
+      const params = new URLSearchParams({
+        key,
+        uploadId,
+        partNumber: String(partNumber),
+      });
+
+      let attempt = 0;
+      while (attempt < 3) {
+        try {
+          const partRes = await fetch(`/api/apk/r2/part?${params.toString()}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: slice,
+            signal: controller.signal,
+          });
+          const partData = (await partRes.json().catch(() => ({}))) as {
+            partNumber?: number;
+            etag?: string;
+            error?: string;
+          };
+          if (!partRes.ok || !partData.etag || !partData.partNumber) {
+            throw new Error(partData.error || `R2 part ${partNumber} failed.`);
+          }
+          uploadedParts.push({ partNumber: partData.partNumber, etag: partData.etag });
+          uploadedBytes += slice.size;
+          const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
+          const mbPerSec = uploadedBytes / (1024 * 1024) / elapsedSec;
+          setUploadSpeedMbps(`${mbPerSec.toFixed(1)} MB/s`);
+          setUploadPercent(Math.min(96, Math.round((uploadedBytes / file.size) * 96)));
+          return;
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          attempt += 1;
+          if (attempt >= 3) throw err;
+          await new Promise((r) => setTimeout(r, 350 * attempt));
+        }
+      }
+    }
+
+    async function worker(): Promise<void> {
+      while (nextIndex < totalParts) {
+        const current = nextIndex;
+        nextIndex += 1;
+        await uploadSingleR2Part(current);
+      }
+    }
+
+    try {
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      setUploadStage('Finalizing APK in Cloudflare R2...');
+      setUploadPercent(98);
+
+      const sha256 = await sha256Promise;
+      uploadedParts.sort((a, b) => a.partNumber - b.partNumber);
+
+      const completeRes = await fetch('/api/apk/r2/complete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          key,
+          uploadId,
+          parts: uploadedParts,
+          downloadFilename: canonicalFilename,
+          version: version.trim() || '1.1.0',
+          edition: edition.trim() || 'Nandbox',
+          minAndroid: minAndroid.trim() || 'Android 7.0+',
+          notes: notes.trim(),
+          sha256,
+        }),
+        signal: controller.signal,
+      });
+
+      const completeData = (await completeRes.json().catch(() => ({}))) as {
+        release?: ApkRelease;
+        error?: string;
+      };
+      if (!completeRes.ok || !completeData.release) {
+        throw new Error(completeData.error || 'Failed to finalize Cloudflare R2 APK upload.');
+      }
+
+      return completeData.release;
+    } catch (err) {
+      fetch('/api/apk/r2/abort', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ key, uploadId }),
+      }).catch(() => {});
+      throw err;
+    }
+  }
+
   async function handlePublishSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!token) {
@@ -440,9 +587,11 @@ export function UploadApkModal({
 
     try {
       const release =
-        capabilities?.storageMode === 'vercel-blob'
-          ? await uploadDirectVercelBlob(selectedFile, token)
-          : await uploadChunkedParallel(selectedFile, token);
+        capabilities?.storageMode === 'cloudflare-r2'
+          ? await uploadCloudflareR2Multipart(selectedFile, token)
+          : capabilities?.storageMode === 'vercel-blob'
+            ? await uploadDirectVercelBlob(selectedFile, token)
+            : await uploadChunkedParallel(selectedFile, token);
 
       setUploadPercent(100);
       setSelectedFile(null);
@@ -560,10 +709,14 @@ export function UploadApkModal({
                   id="publisher-passcode"
                   type="password"
                   required
-                  minLength={4}
+                  minLength={authStatus?.mode === 'claim' ? 6 : 4}
                   value={passcode}
                   onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Enter passcode (min 4 characters)"
+                  placeholder={
+                    authStatus?.mode === 'claim'
+                      ? 'Create passcode (min 6 characters)'
+                      : 'Enter admin passcode'
+                  }
                   className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
                 />
               </div>
@@ -672,6 +825,14 @@ export function UploadApkModal({
                     </button>
                   </div>
 
+                  {capabilities?.storageMode === 'ephemeral-cloudflare' && (
+                    <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 text-xs text-neutral-700 leading-relaxed">
+                      <strong className="text-neutral-950">R2 Binding Needed:</strong> In Cloudflare Pages, go to{' '}
+                      <strong>Settings → Functions → R2 bucket bindings</strong>, bind your bucket as{' '}
+                      <code className="font-mono text-neutral-950">APKS_BUCKET</code>, and redeploy to store APK files directly in R2.
+                    </div>
+                  )}
+
                   {capabilities?.storageMode === 'ephemeral-vercel' && (
                     <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 text-xs text-neutral-700 leading-relaxed">
                       <strong className="text-neutral-950">Hosting Storage Tip:</strong> Host your APK on{' '}
@@ -713,9 +874,11 @@ export function UploadApkModal({
                             </div>
                             <div className="text-xs font-mono tabular-nums text-neutral-500">
                               {formatBytes(selectedFile.size)} ·{' '}
-                              {capabilities?.storageMode === 'vercel-blob'
-                                ? 'Direct Edge Multipart'
-                                : '4x Parallel Chunked Transfer'}
+                              {capabilities?.storageMode === 'cloudflare-r2'
+                                ? 'Direct Cloudflare R2 Multipart'
+                                : capabilities?.storageMode === 'vercel-blob'
+                                  ? 'Direct Edge Multipart'
+                                  : '4x Parallel Chunked Transfer'}
                             </div>
                           </div>
                         </div>
@@ -726,9 +889,11 @@ export function UploadApkModal({
                             Drop your .apk file here or click to browse
                           </div>
                           <div className="text-xs text-neutral-500">
-                            {capabilities?.storageMode === 'vercel-blob'
-                              ? 'Direct browser-to-edge multipart upload up to 250 MB'
-                              : '4x parallel 2 MB chunk streams · Single-pass SHA-256 verification'}
+                            {capabilities?.storageMode === 'cloudflare-r2'
+                              ? 'Parallel 8 MB R2 streams up to 250 MB'
+                              : capabilities?.storageMode === 'vercel-blob'
+                                ? 'Direct browser-to-edge multipart upload up to 250 MB'
+                                : '4x parallel 2 MB chunk streams · Single-pass SHA-256 verification'}
                           </div>
                         </div>
                       )}

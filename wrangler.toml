@@ -1,0 +1,16 @@
+# Cloudflare Pages configuration for Voicine
+# Configure the R2 bucket binding and ADMIN_PASSCODE secret in the Cloudflare Dashboard:
+#   Workers & Pages -> Your Project -> Settings -> Functions -> R2 bucket bindings
+#     Variable name: APKS_BUCKET
+#     R2 bucket:     <your-bucket-name>
+#   Workers & Pages -> Your Project -> Settings -> Variables and Secrets
+#     Name: ADMIN_PASSCODE  (Type: Secret)
+
+name = "voicine"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "dist"
+
+# Optional: uncomment only after creating the R2 bucket with the exact same name
+# [[r2_buckets]]
+# binding = "APKS_BUCKET"
+# bucket_name = "voicine-apks"

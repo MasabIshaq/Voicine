@@ -8,7 +8,7 @@ export interface ApkRelease {
   originalFilename: string;
   storedFilename: string;
   externalUrl?: string;
-  sourceType?: 'local' | 'blob' | 'external';
+  sourceType?: 'local' | 'blob' | 'r2' | 'external';
   sizeBytes: number;
   sha256: string;
   notes: string;
@@ -17,8 +17,10 @@ export interface ApkRelease {
 }
 
 export interface ServerCapabilities {
-  storageMode: 'vercel-blob' | 'ephemeral-vercel' | 'local';
+  storageMode: 'cloudflare-r2' | 'ephemeral-cloudflare' | 'vercel-blob' | 'ephemeral-vercel' | 'local';
   isVercel: boolean;
+  isCloudflare?: boolean;
+  r2Configured?: boolean;
   blobConfigured: boolean;
   blobAuthMode?: 'read-write' | 'oidc-store' | 'none';
   adminEnvConfigured: boolean;

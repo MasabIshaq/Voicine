@@ -1,3 +1,2 @@
-/sitemap   /index.html   200
-/sitemap.html   /index.html   200
-/*   /index.html   200
+# Cloudflare Pages serves index.html automatically for SPA routes when no 404.html exists.
+# Static files (/sitemap.xml, /robots.txt, /favicon.ico, /logo.png, etc.) and /api/* Functions take precedence.
