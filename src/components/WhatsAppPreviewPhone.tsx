@@ -53,15 +53,15 @@ interface CallLog {
   duration: string;
 }
 
-const LOGO_SRC =
-  '/assets/aistudio/Black_and_White_Bakery_Logo_-_Made_with_PosterMyWall__1__62526b88.png';
+const LOGO_LIGHT_SRC = '/assets/aistudio/IMG_20261212_163525_1d73ea52.jpg';
+const LOGO_DARK_SRC = '/assets/aistudio/IMG_20261212_163534_46743e80.jpg';
 
 const INITIAL_CHATS: ChatThread[] = [
   {
     id: 'go-projects',
     name: 'Go Projects Official',
     initials: 'GP',
-    subtitle: 'Message Go v1.1.0 Nandbox APK is live.',
+    subtitle: 'Voicine v1.1.0 Nandbox APK is live.',
     time: '09:42',
     unread: 2,
     isOfficial: true,
@@ -69,7 +69,7 @@ const INITIAL_CHATS: ChatThread[] = [
       {
         id: 'm1',
         sender: 'them',
-        text: 'Welcome to Message Go v1.1.0 — Nandbox Edition.',
+        text: 'Welcome to Voicine v1.1.0 — Nandbox Edition.',
         time: '09:40',
       },
       {
@@ -103,7 +103,7 @@ const INITIAL_CHATS: ChatThread[] = [
       {
         id: 'a1',
         sender: 'them',
-        text: 'Just switched to the dark monochrome mode in Message Go.',
+        text: 'Just switched to the dark monochrome mode in Voicine.',
         time: '09:12',
       },
       {
@@ -163,8 +163,8 @@ const INITIAL_CHATS: ChatThread[] = [
 const STATUS_UPDATES: StatusUpdate[] = [
   {
     id: 'st-official',
-    name: 'Message Go Channel',
-    initials: 'MG',
+    name: 'Voicine Channel',
+    initials: 'VC',
     time: 'Today, 09:30',
     caption: 'Version 1.1.0 Nandbox Edition — "Your Talk, Our Task". Pure monochrome messaging.',
     isOfficial: true,
@@ -350,9 +350,9 @@ export function WhatsAppPreviewPhone() {
             <div className="absolute inset-0 z-30 bg-neutral-950 text-white flex flex-col justify-between p-5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-full bg-white text-neutral-950 flex items-center justify-center text-xs font-bold overflow-hidden">
+                  <div className="w-9 h-9 rounded-full bg-black border border-neutral-700 text-white flex items-center justify-center text-xs font-bold overflow-hidden">
                     {activeStatus.isOfficial ? (
-                      <img src={LOGO_SRC} alt="Message Go logo" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                      <img src={LOGO_DARK_SRC} alt="Voicine logo" className="w-full h-full object-contain p-1.5" referrerPolicy="no-referrer" />
                     ) : (
                       activeStatus.initials
                     )}
@@ -374,7 +374,7 @@ export function WhatsAppPreviewPhone() {
                 {activeStatus.caption}
               </p>
               <div className="text-center text-[11px] text-neutral-400">
-                Message Go · v1.1.0 Nandbox
+                Voicine · v1.1.0 Nandbox
               </div>
             </div>
           )}
@@ -392,9 +392,9 @@ export function WhatsAppPreviewPhone() {
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
-                  <div className="w-8 h-8 rounded-full bg-white text-neutral-950 flex items-center justify-center text-xs font-bold shrink-0 overflow-hidden">
+                  <div className="w-8 h-8 rounded-lg bg-black border border-white/15 text-white flex items-center justify-center text-xs font-bold shrink-0 overflow-hidden">
                     {activeChat.isOfficial ? (
-                      <img src={LOGO_SRC} alt="Message Go" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                      <img src={LOGO_DARK_SRC} alt="Voicine" className="w-full h-full object-contain p-1" referrerPolicy="no-referrer" />
                     ) : (
                       activeChat.initials
                     )}
@@ -438,7 +438,7 @@ export function WhatsAppPreviewPhone() {
                         : 'bg-white border-neutral-200 text-neutral-500'
                     }`}
                   >
-                    End-to-end private · Message Go B&amp;W UI
+                    End-to-end private · Voicine B&amp;W UI
                   </span>
                 </div>
 
@@ -544,13 +544,13 @@ export function WhatsAppPreviewPhone() {
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2.5">
                     <img
-                      src={LOGO_SRC}
-                      alt="Message Go Logo"
+                      src={LOGO_DARK_SRC}
+                      alt="Voicine Logo"
                       referrerPolicy="no-referrer"
-                      className="w-7 h-7 rounded-full object-cover bg-white border border-white/20"
+                      className="w-7 h-7 rounded-lg object-contain bg-black p-1 border border-white/20"
                     />
                     <span className="font-display text-base font-semibold tracking-tight">
-                      Message Go
+                      Voicine
                     </span>
                   </div>
                   <span className="text-[11px] font-mono text-neutral-400">v1.1.0</span>
@@ -605,17 +605,21 @@ export function WhatsAppPreviewPhone() {
                         >
                           <div
                             className={`w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold shrink-0 overflow-hidden border ${
-                              darkUi
-                                ? 'bg-neutral-900 border-neutral-700 text-white'
-                                : 'bg-neutral-950 border-neutral-950 text-white'
+                              thread.isOfficial
+                                ? darkUi
+                                  ? 'bg-black border-neutral-700 text-white'
+                                  : 'bg-white border-neutral-300 text-neutral-950'
+                                : darkUi
+                                  ? 'bg-neutral-900 border-neutral-700 text-white'
+                                  : 'bg-neutral-950 border-neutral-950 text-white'
                             }`}
                           >
                             {thread.isOfficial ? (
                               <img
-                                src={LOGO_SRC}
+                                src={darkUi ? LOGO_DARK_SRC : LOGO_LIGHT_SRC}
                                 alt={thread.name}
                                 referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover bg-white"
+                                className="w-full h-full object-contain p-1.5"
                               />
                             ) : (
                               thread.initials
@@ -671,15 +675,21 @@ export function WhatsAppPreviewPhone() {
                         >
                           <div
                             className={`w-full h-full rounded-full flex items-center justify-center text-xs font-bold overflow-hidden ${
-                              darkUi ? 'bg-neutral-800 text-white' : 'bg-neutral-950 text-white'
+                              st.isOfficial
+                                ? darkUi
+                                  ? 'bg-black text-white'
+                                  : 'bg-white text-neutral-950'
+                                : darkUi
+                                  ? 'bg-neutral-800 text-white'
+                                  : 'bg-neutral-950 text-white'
                             }`}
                           >
                             {st.isOfficial ? (
                               <img
-                                src={LOGO_SRC}
+                                src={darkUi ? LOGO_DARK_SRC : LOGO_LIGHT_SRC}
                                 alt={st.name}
                                 referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover bg-white"
+                                className="w-full h-full object-contain p-1.5"
                               />
                             ) : (
                               st.initials

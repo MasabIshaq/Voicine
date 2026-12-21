@@ -42,7 +42,7 @@ function normalizeApkFilename(rawName: string): string {
   if (cleaned.toLowerCase().endsWith('.apk') && cleaned.length > 4) {
     return cleaned;
   }
-  return 'Message_Go.apk';
+  return 'Voicine.apk';
 }
 
 async function computeBrowserSha256(file: File): Promise<string> {
@@ -84,13 +84,13 @@ export function UploadApkModal({
   const [externalSizeMb, setExternalSizeMb] = useState('');
 
   const [downloadFilename, setDownloadFilename] = useState(
-    latest?.originalFilename || 'Message_Go.apk',
+    latest?.originalFilename || 'Voicine.apk',
   );
   const [version, setVersion] = useState(latest?.version || '1.1.0');
   const [edition, setEdition] = useState(latest?.edition || 'Nandbox');
   const [minAndroid, setMinAndroid] = useState(latest?.minAndroid || 'Android 7.0+');
   const [notes, setNotes] = useState(
-    'Message Go Nandbox Edition release by Go Projects featuring black & white WhatsApp-style messaging UI.',
+    'Voicine Nandbox Edition release by Go Projects featuring black & white WhatsApp-style messaging UI.',
   );
 
   const [dragActive, setDragActive] = useState(false);
@@ -113,7 +113,7 @@ export function UploadApkModal({
     setUploadError(null);
     setManageError(null);
     setManageNotice(null);
-    setDownloadFilename(latest?.originalFilename || 'Message_Go.apk');
+    setDownloadFilename(latest?.originalFilename || 'Voicine.apk');
     if (latest?.version) setVersion(latest.version);
     if (latest?.edition) setEdition(latest.edition);
     if (latest?.minAndroid) setMinAndroid(latest.minAndroid);
@@ -175,7 +175,7 @@ export function UploadApkModal({
   }
 
   const canonicalFilename = normalizeApkFilename(
-    downloadFilename.trim() || latest?.originalFilename || 'Message_Go.apk',
+    downloadFilename.trim() || latest?.originalFilename || 'Voicine.apk',
   );
 
   async function uploadChunkedParallel(file: File, authToken: string): Promise<ApkRelease> {
@@ -292,7 +292,7 @@ export function UploadApkModal({
     const isOidc = capabilities?.blobAuthMode === 'oidc-store';
     const handleUploadUrl = isOidc ? '/api/apk/blob-presign' : '/api/apk/blob-token';
     // Unique timestamped directory keeps older updates deletable individually while keeping basename identical
-    const blobPathname = `message-go/builds/${Date.now()}/${canonicalFilename}`;
+    const blobPathname = `voicine/builds/${Date.now()}/${canonicalFilename}`;
 
     const uploader = (
       isOidc
@@ -431,7 +431,7 @@ export function UploadApkModal({
     }
 
     if (!selectedFile) {
-      setUploadError('Please choose your Message Go .apk file first.');
+      setUploadError('Please choose your Voicine .apk file first.');
       return;
     }
 
@@ -511,7 +511,7 @@ export function UploadApkModal({
         <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between gap-4 shrink-0">
           <div>
             <h2 id="upload-modal-title" className="font-display text-lg font-bold text-neutral-950">
-              {token ? 'Message Go Admin Panel' : 'Admin Verification'}
+              {token ? 'Voicine Admin Panel' : 'Admin Verification'}
             </h2>
             <p className="text-xs text-neutral-500">
               Go Projects · {latest ? `Latest active: v${latest.version}` : 'No APK published yet'}
@@ -546,7 +546,7 @@ export function UploadApkModal({
                   ) : (
                     <>
                       <strong className="text-neutral-950">Admin sign-in:</strong> Enter your admin
-                      passcode to publish updates or delete older Message Go APK releases.
+                      passcode to publish updates or delete older Voicine APK releases.
                     </>
                   )}
                 </div>
@@ -674,9 +674,9 @@ export function UploadApkModal({
 
                   {capabilities?.storageMode === 'ephemeral-vercel' && (
                     <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 text-xs text-neutral-700 leading-relaxed">
-                      <strong className="text-neutral-950">Vercel Storage Tip:</strong> Link a{' '}
-                      <strong>Vercel Blob</strong> store in your Vercel Dashboard (or paste a GitHub Release
-                      URL in the Link tab) so APK files persist across serverless deployments.
+                      <strong className="text-neutral-950">Hosting Storage Tip:</strong> Host your APK on{' '}
+                      <strong>Cloudflare R2</strong> or a GitHub Release and paste its public HTTPS link in
+                      the Link tab so APK files persist permanently.
                     </div>
                   )}
 
@@ -745,7 +745,7 @@ export function UploadApkModal({
                           required
                           value={externalUrl}
                           onChange={(e) => setExternalUrl(e.target.value)}
-                          placeholder="https://github.com/username/repo/releases/download/v1.1.0/Message_Go.apk"
+                          placeholder="https://github.com/username/repo/releases/download/v1.1.0/Voicine.apk"
                           className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
                         />
                       </div>
@@ -777,7 +777,7 @@ export function UploadApkModal({
                       required
                       value={downloadFilename}
                       onChange={(e) => setDownloadFilename(e.target.value)}
-                      placeholder="Message_Go.apk"
+                      placeholder="Voicine.apk"
                       className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
                     />
                     <p className="mt-1 text-[11px] text-neutral-500">

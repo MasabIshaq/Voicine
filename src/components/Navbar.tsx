@@ -32,7 +32,7 @@ export function Navbar({ latestRelease, onOpenUpload, onNavigateHome }: NavbarPr
           }}
           className="font-display text-lg font-bold tracking-tight text-neutral-950 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950"
         >
-          Message Go
+          Voicine
         </a>
 
         {/* Zone 2: 4 single-line text nav links */}

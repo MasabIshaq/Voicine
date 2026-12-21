@@ -46,7 +46,7 @@ interface ChunkSession {
 const MAX_APK_BYTES = 250 * 1024 * 1024; // 250 MB
 const MAX_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB per chunk
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
-const BLOB_RELEASES_PATH = 'message-go/releases.json';
+const BLOB_RELEASES_PATH = 'voicine/releases.json';
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const BLOB_TOKEN = (
@@ -58,6 +58,7 @@ const BLOB_TOKEN = (
 ).trim();
 const BLOB_STORE_ID = (
   process.env.BLOB_STORE_ID ??
+  process.env.VOICINE_STORE_ID ??
   process.env.MESSAGE_GO_STORE_ID ??
   Object.entries(process.env).find(
     ([key, value]) => key.endsWith('_STORE_ID') && typeof value === 'string' && value.trim().length > 0,
@@ -91,7 +92,7 @@ function getBlobAuthMode(): 'read-write' | 'oidc-store' | 'none' {
 }
 
 const ROOT_DIR = process.cwd();
-const STORAGE_BASE = IS_VERCEL ? path.resolve('/tmp', 'message-go') : ROOT_DIR;
+const STORAGE_BASE = IS_VERCEL ? path.resolve('/tmp', 'voicine') : ROOT_DIR;
 const DATA_DIR = path.resolve(STORAGE_BASE, 'data');
 const UPLOADS_DIR = path.resolve(STORAGE_BASE, 'uploads');
 const CHUNKS_DIR = path.resolve(STORAGE_BASE, 'chunks');
@@ -108,7 +109,7 @@ const SESSION_SECRET = (() => {
   if (envSecret.length >= 16) return envSecret;
   const adminPass = (process.env.ADMIN_PASSCODE ?? '').trim();
   if (adminPass.length > 0) {
-    return crypto.createHmac('sha256', 'message-go-session-v1').update(adminPass).digest('hex');
+    return crypto.createHmac('sha256', 'voicine-session-v1').update(adminPass).digest('hex');
   }
   return crypto.randomBytes(32).toString('hex');
 })();
@@ -242,7 +243,7 @@ function sanitizeDownloadFilename(rawName: string): string {
   if (cleaned.toLowerCase().endsWith('.apk') && cleaned.length > 4) {
     return cleaned;
   }
-  return 'Message_Go.apk';
+  return 'Voicine.apk';
 }
 
 function sanitizeText(value: unknown, fallback: string, maxLen: number): string {
@@ -497,7 +498,7 @@ export function createExpressApp() {
 
     res.json({
       app: {
-        name: 'Message Go',
+        name: 'Voicine',
         builder: 'Go Projects',
         defaultVersion: '1.1.0',
         defaultEdition: 'Nandbox',
@@ -614,7 +615,7 @@ export function createExpressApp() {
       const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
       const notes = sanitizeText(
         req.body?.notes,
-        'Black and white WhatsApp-style messaging UI build for Message Go (Nandbox Edition) by Go Projects.',
+        'Black and white WhatsApp-style messaging UI build for Voicine (Nandbox Edition) by Go Projects.',
         800,
       );
 
@@ -627,7 +628,7 @@ export function createExpressApp() {
 
       const release: ApkRelease = {
         id: crypto.randomUUID(),
-        appName: 'Message Go',
+        appName: 'Voicine',
         builder: 'Go Projects',
         version,
         edition,
@@ -698,7 +699,7 @@ export function createExpressApp() {
     }
   });
 
-  // Vercel Blob OIDC StoreID presigned URL generator (works with MESSAGE_GO_STORE_ID + VERCEL_OIDC_TOKEN)
+  // Vercel Blob OIDC StoreID presigned URL generator (works with VOICINE_STORE_ID / MESSAGE_GO_STORE_ID + VERCEL_OIDC_TOKEN)
   app.post('/api/apk/blob-presign', requirePublisher, async (req, res) => {
     if (!HAS_VERCEL_BLOB) {
       res.status(400).json({ error: 'Vercel Blob is not configured on this server.' });
@@ -772,18 +773,18 @@ export function createExpressApp() {
       const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
       const notes = sanitizeText(
         req.body?.notes,
-        'Black and white WhatsApp-style messaging UI build for Message Go (Nandbox Edition) by Go Projects.',
+        'Black and white WhatsApp-style messaging UI build for Voicine (Nandbox Edition) by Go Projects.',
         800,
       );
 
       const existing = await readReleases(req);
       const cleanOriginal = sanitizeDownloadFilename(
-        requestedDownloadFilename || existing[0]?.originalFilename || originalFilename || 'Message_Go.apk',
+        requestedDownloadFilename || existing[0]?.originalFilename || originalFilename || 'Voicine.apk',
       );
 
       const release: ApkRelease = {
         id: crypto.randomUUID(),
-        appName: 'Message Go',
+        appName: 'Voicine',
         builder: 'Go Projects',
         version,
         edition,
@@ -821,12 +822,12 @@ export function createExpressApp() {
     const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
     const notes = sanitizeText(
       req.body?.notes,
-      'Black and white WhatsApp-style messaging UI build for Message Go (Nandbox Edition) by Go Projects.',
+      'Black and white WhatsApp-style messaging UI build for Voicine (Nandbox Edition) by Go Projects.',
       800,
     );
 
     const existing = await readReleases(req);
-    const parsedPathName = path.basename(new URL(safeUrl).pathname) || existing[0]?.originalFilename || 'Message_Go.apk';
+    const parsedPathName = path.basename(new URL(safeUrl).pathname) || existing[0]?.originalFilename || 'Voicine.apk';
     const filenameInput = typeof req.body?.filename === 'string' && req.body.filename.trim()
       ? req.body.filename.trim()
       : existing[0]?.originalFilename || parsedPathName;
@@ -838,7 +839,7 @@ export function createExpressApp() {
 
     const release: ApkRelease = {
       id: crypto.randomUUID(),
-      appName: 'Message Go',
+      appName: 'Voicine',
       builder: 'Go Projects',
       version,
       edition,
@@ -889,7 +890,7 @@ export function createExpressApp() {
         const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
         const notes = sanitizeText(
           req.body?.notes,
-          'Black and white WhatsApp-style messaging UI build for Message Go (Nandbox Edition) by Go Projects.',
+          'Black and white WhatsApp-style messaging UI build for Voicine (Nandbox Edition) by Go Projects.',
           800,
         );
 
@@ -903,7 +904,7 @@ export function createExpressApp() {
 
         const release: ApkRelease = {
           id: crypto.randomUUID(),
-          appName: 'Message Go',
+          appName: 'Voicine',
           builder: 'Go Projects',
           version,
           edition,
@@ -1075,11 +1076,12 @@ export function getPublicOriginFromHeaders(
       : fallbackProtocol || 'https';
 
   if (safeHost) {
-    const scheme = proto === 'http' && (safeHost.startsWith('localhost') || safeHost.startsWith('127.0.0.1'))
-      ? 'http'
-      : proto === 'http'
+    const scheme =
+      proto === 'http' && (safeHost.startsWith('localhost') || safeHost.startsWith('127.0.0.1'))
         ? 'http'
-        : 'https';
+        : proto === 'http'
+          ? 'http'
+          : 'https';
     try {
       return new URL(`${scheme}://${safeHost}`).origin;
     } catch {
@@ -1096,8 +1098,10 @@ export function getPublicOriginFromHeaders(
     }
   }
 
-  return 'https://message-go.vercel.app';
+  return 'https://voicine.goprojects.net';
 }
+
+const SITE_METADATA_UPDATED_DATE = '2026-12-21';
 
 export async function renderSitemapXml(
   origin: string,
@@ -1106,16 +1110,30 @@ export async function renderSitemapXml(
   const releases = (await readReleases(headers)).sort(
     (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
   );
-  const lastmodIso = releases[0]?.uploadedAt || new Date().toISOString();
-  const lastmodDate = lastmodIso.slice(0, 10);
+  const releaseDate = releases[0]?.uploadedAt ? releases[0].uploadedAt.slice(0, 10) : '';
+  const lastmodDate =
+    releaseDate && releaseDate > SITE_METADATA_UPDATED_DATE
+      ? releaseDate
+      : SITE_METADATA_UPDATED_DATE;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>${origin}/</loc>
     <lastmod>${lastmodDate}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
+    <image:image>
+      <image:loc>${origin}/logo.png</image:loc>
+      <image:title>Voicine Logo (Light)</image:title>
+      <image:caption>Voicine — A free chatting app by Go Projects</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>${origin}/logo-dark.png</image:loc>
+      <image:title>Voicine Logo (Dark)</image:title>
+      <image:caption>Voicine — A free chatting app by Go Projects (Dark Mode Emblem)</image:caption>
+    </image:image>
   </url>
   <url>
     <loc>${origin}/sitemap</loc>

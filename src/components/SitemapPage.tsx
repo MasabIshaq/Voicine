@@ -61,7 +61,7 @@ export function SitemapPage({ latest, releases, onNavigateHome }: SitemapPagePro
   const domainVerifiedInXml =
     xmlStatus === 200 &&
     xmlContent.includes('<urlset') &&
-    (origin ? xmlContent.includes(origin) : true);
+    (origin ? xmlContent.includes(origin) || xmlContent.includes('https://voicine.goprojects.net') : true);
 
   return (
     <section className="py-12 sm:py-16 bg-white">
@@ -73,7 +73,7 @@ export function SitemapPage({ latest, releases, onNavigateHome }: SitemapPagePro
             className="inline-flex items-center gap-2 text-xs font-medium text-neutral-600 hover:text-neutral-950 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to Message Go
+            Back to Voicine
           </button>
 
           <button
@@ -92,7 +92,7 @@ export function SitemapPage({ latest, releases, onNavigateHome }: SitemapPagePro
             Search Indexing &amp; Live Domain Verification
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-neutral-950">
-            Message Go Sitemap
+            Voicine Sitemap
           </h1>
           <p className="text-sm text-neutral-600 max-w-2xl leading-relaxed">
             Verify that <code className="font-mono text-neutral-950">/sitemap.xml</code> and{' '}
@@ -199,7 +199,7 @@ export function SitemapPage({ latest, releases, onNavigateHome }: SitemapPagePro
             <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-semibold text-neutral-950">
-                  Home · Message Go, A free chatting app
+                  Home · Voicine — A free chatting app
                 </div>
                 <div className="text-xs font-mono text-neutral-500">{origin}/</div>
               </div>

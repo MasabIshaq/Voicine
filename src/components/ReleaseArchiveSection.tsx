@@ -48,7 +48,7 @@ export function ReleaseArchiveSection({
               Open Android Distribution · Latest Release Always Active
             </p>
             <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-neutral-950">
-              Get Message Go APK
+              Get Voicine APK
             </h2>
           </div>
 
@@ -74,7 +74,7 @@ export function ReleaseArchiveSection({
           <div className="bg-white border border-neutral-200 rounded-2xl p-8 sm:p-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
             <div className="space-y-2 max-w-xl">
               <div className="flex items-center gap-2 text-xs text-neutral-500">
-                <span>Message Go</span>
+                <span>Voicine</span>
                 <span aria-hidden="true">·</span>
                 <span>Version 1.1.0</span>
                 <span aria-hidden="true">·</span>
@@ -88,7 +88,7 @@ export function ReleaseArchiveSection({
               <p className="text-sm text-neutral-600 leading-relaxed">
                 No <code className="font-mono text-neutral-950">.apk</code> binary has been published yet.
                 Sign in to the Admin Panel to publish your{' '}
-                <code className="font-mono text-neutral-950">Message_Go.apk</code> build for everyone to
+                <code className="font-mono text-neutral-950">Voicine.apk</code> build for everyone to
                 download free.
               </p>
             </div>

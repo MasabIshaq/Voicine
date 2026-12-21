@@ -28,11 +28,11 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(PORT, HOST, () => {
-    console.log(`Message Go server running at http://${HOST}:${PORT}`);
+    console.log(`Voicine server running at http://${HOST}:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start Message Go server:', err);
+  console.error('Failed to start Voicine server:', err);
   process.exit(1);
 });

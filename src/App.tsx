@@ -8,8 +8,8 @@ import { WhatsAppPreviewPhone } from './components/WhatsAppPreviewPhone';
 import type { ApkRelease, ReleasesResponse, ServerCapabilities } from './types/release';
 import { formatBytes } from './types/release';
 
-const LOGO_SRC =
-  '/assets/aistudio/Black_and_White_Bakery_Logo_-_Made_with_PosterMyWall__1__62526b88.png';
+const LOGO_LIGHT_SRC = '/assets/aistudio/IMG_20261212_163525_1d73ea52.jpg';
+const LOGO_DARK_SRC = '/assets/aistudio/IMG_20261212_163534_46743e80.jpg';
 
 const CAPABILITIES = [
   {
@@ -67,7 +67,7 @@ const INSTALL_STEPS = [
     num: '01',
     title: 'Download the Free APK',
     detail:
-      'Tap Download APK Free above to save the Message Go v1.1.0 Nandbox Edition package directly to your Android device.',
+      'Tap Download APK Free above to save the Voicine v1.1.0 Nandbox Edition package directly to your Android device.',
   },
   {
     num: '02',
@@ -79,7 +79,7 @@ const INSTALL_STEPS = [
     num: '03',
     title: 'Sign Up with Email & OTP',
     detail:
-      'Tap Install, open Message Go, enter your Email address, and verify the one-time passcode (OTP) to start chatting immediately.',
+      'Tap Install, open Voicine, enter your Email address, and verify the one-time passcode (OTP) to start chatting immediately.',
   },
 ];
 
@@ -224,17 +224,17 @@ export default function App() {
               {/* Left Column: Brand Lockup, Headline, Value Prop & CTA */}
               <div className="lg:col-span-6 space-y-7">
                 <div className="flex items-center gap-5">
-                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border border-neutral-200 bg-white overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border border-neutral-200 bg-white p-2 overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
                     {!logoFailed ? (
                       <img
-                        src={LOGO_SRC}
-                        alt="Message Go Official Emblem"
+                        src={LOGO_LIGHT_SRC}
+                        alt="Voicine Official Logo"
                         referrerPolicy="no-referrer"
                         onError={() => setLogoFailed(true)}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain"
                       />
                     ) : (
-                      <span className="font-display text-lg font-bold text-neutral-950">MG</span>
+                      <span className="font-display text-lg font-bold text-neutral-950">VC</span>
                     )}
                   </div>
                   <div className="space-y-1 min-w-0">
@@ -254,11 +254,11 @@ export default function App() {
                 </div>
 
                 <h1 className="font-display text-[clamp(2.25rem,4.2vw,3.75rem)] font-bold tracking-tight leading-[1.08] text-neutral-950 text-balance">
-                  Messaging stripped to pure black and white.
+                  Voicine — messaging stripped to pure black and white.
                 </h1>
 
                 <p className="text-base sm:text-lg text-neutral-600 leading-relaxed max-w-xl">
-                  Message Go is a free chatting app delivering the familiar WhatsApp layout—Chats,
+                  Voicine is a free chatting app delivering the familiar WhatsApp layout—Chats,
                   Voice Notes, Status, and Calls—in a crisp black and white Android UI built by
                   Go Projects. Sign up easily with Email and OTP verification, and download the APK
                   free for everyone.
@@ -283,7 +283,7 @@ export default function App() {
                       className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <Upload className="w-4 h-4" />
-                      Add Message Go APK
+                      Add Voicine APK
                     </button>
                   )}
 
@@ -309,7 +309,7 @@ export default function App() {
               <div className="py-5 px-4 sm:px-6">
                 <div className="text-xs text-neutral-500">Application</div>
                 <div className="mt-1 font-display text-lg font-bold text-neutral-950">
-                  Message Go · Free Chat
+                  Voicine · Free Chat
                 </div>
               </div>
               <div className="py-5 px-4 sm:px-6">
@@ -358,12 +358,22 @@ export default function App() {
                       : 'bg-white text-neutral-950 border-neutral-200 hover:border-neutral-400'
                   }`}
                 >
-                  <div
-                    className={`text-xs font-mono tabular-nums mb-4 ${
-                      cap.dark ? 'text-neutral-400' : 'text-neutral-500'
-                    }`}
-                  >
-                    {cap.num}
+                  <div className="flex items-start justify-between gap-4 mb-4">
+                    <div
+                      className={`text-xs font-mono tabular-nums ${
+                        cap.dark ? 'text-neutral-400' : 'text-neutral-500'
+                      }`}
+                    >
+                      {cap.num}
+                    </div>
+                    {cap.dark && !logoFailed && (
+                      <img
+                        src={LOGO_DARK_SRC}
+                        alt="Voicine dark logo mark"
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 rounded-lg object-contain bg-black border border-neutral-800 p-1 shrink-0"
+                      />
+                    )}
                   </div>
                   <h3 className="font-display text-xl font-bold tracking-tight mb-2.5">
                     {cap.title}
@@ -400,7 +410,7 @@ export default function App() {
                   Android Setup · Under 60 Seconds
                 </p>
                 <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-neutral-950">
-                  How to install Message Go
+                  How to install Voicine
                 </h2>
               </div>
               <div className="flex items-center gap-2 text-xs text-neutral-600">
@@ -437,15 +447,15 @@ export default function App() {
           <div className="flex items-center gap-3.5">
             {!logoFailed && (
               <img
-                src={LOGO_SRC}
-                alt="Message Go"
+                src={LOGO_LIGHT_SRC}
+                alt="Voicine"
                 referrerPolicy="no-referrer"
-                className="w-10 h-10 rounded-full border border-neutral-200 object-cover"
+                className="w-10 h-10 rounded-xl border border-neutral-200 bg-white p-1 object-contain"
               />
             )}
             <div>
               <div className="font-display text-sm font-bold text-neutral-950">
-                Message Go · Go Projects
+                Voicine · Go Projects
               </div>
               <div className="text-xs text-neutral-500">
                 Version {latest?.version ?? '1.1.0'} · {latest?.edition ?? 'Nandbox'} Edition ·
