@@ -494,6 +494,48 @@ export function createExpressApp() {
     res.json({ valid: true });
   });
 
+  app.get('/api/admin/directory-map.xml', requirePublisher, async (req, res) => {
+    const releases = await readReleases(req);
+    const escapeXml = (val: string) =>
+      val
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+    const origin = 'https://voicine.goprojects.net';
+    const nowIso = new Date().toISOString();
+    const entries = [
+      { loc: `${origin}/`, lastmod: nowIso, changefreq: 'daily', priority: '1.0' },
+      { loc: `${origin}/version.json`, lastmod: nowIso, changefreq: 'daily', priority: '0.6' },
+    ];
+    const seen = new Set(entries.map((e) => e.loc));
+    for (const rel of releases) {
+      const fileUrl = `${origin}/${encodeURIComponent(sanitizeDownloadFilename(rel.originalFilename))}`;
+      if (!seen.has(fileUrl)) {
+        seen.add(fileUrl);
+        entries.push({
+          loc: fileUrl,
+          lastmod: rel.uploadedAt || nowIso,
+          changefreq: 'weekly',
+          priority: '0.8',
+        });
+      }
+    }
+    const urlsXml = entries
+      .map(
+        (e) =>
+          `  <url>\n    <loc>${escapeXml(e.loc)}</loc>\n    <lastmod>${escapeXml(e.lastmod)}</lastmod>\n    <changefreq>${e.changefreq}</changefreq>\n    <priority>${e.priority}</priority>\n  </url>`,
+      )
+      .join('\n');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Content-Disposition', 'inline; filename="voicine-private-directory.xml"');
+    res.send(xml);
+  });
+
   interface DownloadTotals {
     total: number;
     byReleaseId: Record<string, number>;
@@ -1225,7 +1267,7 @@ export function createExpressApp() {
   app.get(['/robots.txt', '/api/robots'], (_req, res) => {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.send('User-agent: *\nAllow: /\n');
+    res.send('User-agent: *\nAllow: /\nDisallow: /api/admin/\n');
   });
 
   return app;

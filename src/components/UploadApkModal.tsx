@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Calendar, Check, Copy, KeyRound, Lock, Save, X } from 'lucide-react';
+import { Calendar, Check, Copy, Download, FileCode2, KeyRound, Lock, Save, X } from 'lucide-react';
 import type { ApkRelease, AuthStatusResponse, ReleasePatch, SiteInfo } from '../types/release';
 import { formatDateTime } from '../types/release';
 
@@ -42,7 +42,7 @@ export function UploadApkModal({
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'site' | 'versions'>('site');
+  const [activeTab, setActiveTab] = useState<'site' | 'versions' | 'map'>('site');
 
   // Site info editor state
   const [name, setName] = useState(siteInfo.name);
@@ -65,6 +65,12 @@ export function UploadApkModal({
   const [relNotice, setRelNotice] = useState<string | null>(null);
   const [needsGitHubCopyReleases, setNeedsGitHubCopyReleases] = useState(false);
   const [copiedReleasesJson, setCopiedReleasesJson] = useState(false);
+
+  // Private XML directory map state (admin-authenticated only)
+  const [privateMapXml, setPrivateMapXml] = useState('');
+  const [mapLoading, setMapLoading] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [copiedMapXml, setCopiedMapXml] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -125,7 +131,58 @@ export function UploadApkModal({
     }
   }, [isOpen, releases, selectedReleaseId]);
 
+  useEffect(() => {
+    if (!isOpen || !token || activeTab !== 'map') return;
+    let active = true;
+    setMapLoading(true);
+    setMapError(null);
+    fetch('/api/admin/directory-map.xml', {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(res.status === 401 ? 'Session expired. Please sign in again.' : 'Could not load private map.');
+        }
+        const text = await res.text();
+        if (active) setPrivateMapXml(text);
+      })
+      .catch((err) => {
+        if (active) setMapError(err instanceof Error ? err.message : 'Could not load private map.');
+      })
+      .finally(() => {
+        if (active) setMapLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, token, activeTab]);
+
   if (!isOpen) return null;
+
+  async function handleCopyMapXml() {
+    if (!privateMapXml) return;
+    try {
+      await navigator.clipboard.writeText(privateMapXml);
+      setCopiedMapXml(true);
+      setTimeout(() => setCopiedMapXml(false), 1800);
+    } catch {
+      // Clipboard may be unavailable
+    }
+  }
+
+  function handleDownloadMapXml() {
+    if (!privateMapXml) return;
+    const blob = new Blob([privateMapXml], { type: 'application/xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'voicine-private-directory.xml';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   function selectRelease(release: ApkRelease) {
     setSelectedReleaseId(release.id);
@@ -400,11 +457,11 @@ export function UploadApkModal({
             </form>
           ) : (
             <div>
-              <div className="px-6 pt-4 border-b border-neutral-200 flex items-center gap-6">
+              <div className="sticky top-0 z-10 bg-white px-6 pt-4 border-b border-neutral-200 flex items-center gap-6">
                 <button
                   type="button"
                   onClick={() => setActiveTab('site')}
-                  className={`pb-3 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                  className={`pb-3 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                     activeTab === 'site'
                       ? 'border-neutral-950 text-neutral-950'
                       : 'border-transparent text-neutral-500 hover:text-neutral-950'
@@ -415,13 +472,24 @@ export function UploadApkModal({
                 <button
                   type="button"
                   onClick={() => setActiveTab('versions')}
-                  className={`pb-3 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                  className={`pb-3 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                     activeTab === 'versions'
                       ? 'border-neutral-950 text-neutral-950'
                       : 'border-transparent text-neutral-500 hover:text-neutral-950'
                   }`}
                 >
                   All Versions ({releases.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('map')}
+                  className={`pb-3 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'map'
+                      ? 'border-neutral-950 text-neutral-950'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-950'
+                  }`}
+                >
+                  Private Map
                 </button>
               </div>
 
@@ -707,6 +775,65 @@ export function UploadApkModal({
                           </button>
                         </div>
                       </form>
+                    </>
+                  )}
+                </div>
+              )}
+              {activeTab === 'map' && (
+                <div className="p-6 space-y-4">
+                  <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 text-xs text-neutral-700 leading-relaxed flex items-start gap-3">
+                    <FileCode2 className="w-4 h-4 text-neutral-950 shrink-0 mt-0.5" />
+                    <div className="space-y-1.5 min-w-0">
+                      <p>
+                        <strong className="text-neutral-950">Unlisted Google sitemap URL:</strong>{' '}
+                        Not named <span className="font-mono">sitemap.xml</span>, not linked on the
+                        site, and requires no login so Google Search Console can crawl public pages
+                        (admin panel stays blocked):
+                      </p>
+                      <p className="font-mono text-[11px] text-neutral-950 break-all bg-white border border-neutral-200 rounded px-2.5 py-1.5">
+                        https://voicine.goprojects.net/vc-idx-9f4e2a7c8b1d5e30.xml
+                      </p>
+                    </div>
+                  </div>
+
+                  {mapLoading ? (
+                    <p className="text-xs text-neutral-500">Generating private directory map...</p>
+                  ) : mapError ? (
+                    <p className="text-xs text-red-600 font-medium" role="alert">
+                      {mapError}
+                    </p>
+                  ) : (
+                    <>
+                      <pre className="p-3.5 rounded-lg bg-neutral-950 text-neutral-100 text-[11px] font-mono overflow-x-auto max-h-60 leading-relaxed">
+                        {privateMapXml}
+                      </pre>
+                      <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleCopyMapXml}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-neutral-950 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-100 cursor-pointer"
+                        >
+                          {copiedMapXml ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              Copied XML
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy XML
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownloadMapXml}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-neutral-950 text-white rounded-lg hover:bg-neutral-800 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Download XML
+                        </button>
+                      </div>
                     </>
                   )}
                 </div>

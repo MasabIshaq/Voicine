@@ -227,6 +227,44 @@ function sanitizeText(value: unknown, fallback: string, maxLen: number): string 
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildPrivateDirectoryXml(baseUrl: string, releases: ApkRelease[]): string {
+  const origin = baseUrl.replace(/\/+$/, '');
+  const nowIso = new Date().toISOString();
+  const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
+    { loc: `${origin}/`, lastmod: nowIso, changefreq: 'daily', priority: '1.0' },
+    { loc: `${origin}/version.json`, lastmod: nowIso, changefreq: 'daily', priority: '0.6' },
+  ];
+  const seen = new Set(entries.map((e) => e.loc));
+  for (const rel of releases) {
+    const fileUrl = `${origin}/${encodeURIComponent(sanitizeDownloadFilename(rel.originalFilename))}`;
+    if (!seen.has(fileUrl)) {
+      seen.add(fileUrl);
+      entries.push({
+        loc: fileUrl,
+        lastmod: rel.uploadedAt || nowIso,
+        changefreq: 'weekly',
+        priority: '0.8',
+      });
+    }
+  }
+  const urlsXml = entries
+    .map(
+      (e) =>
+        `  <url>\n    <loc>${escapeXml(e.loc)}</loc>\n    <lastmod>${escapeXml(e.lastmod)}</lastmod>\n    <changefreq>${e.changefreq}</changefreq>\n    <priority>${e.priority}</priority>\n  </url>`,
+    )
+    .join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`;
+}
+
 function isValidBuildKey(key: string): boolean {
   return (
     key.startsWith('builds/') &&
@@ -932,6 +970,22 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   // Protected admin routes below
   if (!(await verifyBearerToken(request, env))) {
     return json({ error: 'Admin authentication required.' }, 401);
+  }
+
+  // Protected admin route: private XML directory map (not named sitemap.xml, inaccessible publicly)
+  if (pathname === '/api/admin/directory-map.xml' && method === 'GET') {
+    const stored = await readReleases(bucket, kv);
+    const releases = stored.length > 0 ? stored : await readStaticReleases(env, request.url);
+    const xml = buildPrivateDirectoryXml('https://voicine.goprojects.net', releases);
+    return new Response(xml, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/xml; charset=utf-8',
+        'Cache-Control': 'private, no-store',
+        'X-Robots-Tag': 'noindex, nofollow',
+        'Content-Disposition': 'inline; filename="voicine-private-directory.xml"',
+      },
+    });
   }
 
   // Protected admin route: edit name, version, description

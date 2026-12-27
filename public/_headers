@@ -15,6 +15,10 @@
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300
 
+/vc-idx-9f4e2a7c8b1d5e30.xml
+  Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=300
+
 /site.webmanifest
   Content-Type: application/manifest+json; charset=utf-8
   Cache-Control: public, max-age=3600
