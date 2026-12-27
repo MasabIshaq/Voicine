@@ -4,12 +4,13 @@ import { Navbar } from './components/Navbar';
 import { ReleaseArchiveSection } from './components/ReleaseArchiveSection';
 import { UploadApkModal } from './components/UploadApkModal';
 import { WhatsAppPreviewPhone } from './components/WhatsAppPreviewPhone';
-import type { ApkRelease, ReleasesResponse, SiteInfo } from './types/release';
+import type { ApkRelease, ReleasePatch, ReleasesResponse, SiteInfo } from './types/release';
 import { formatBytes } from './types/release';
 
 const LOGO_LIGHT_SRC = '/assets/aistudio/IMG_20261212_163525_1d73ea52.jpg';
 const LOGO_DARK_SRC = '/assets/aistudio/IMG_20261212_163534_46743e80.jpg';
 const SITE_INFO_STORAGE_KEY = 'voicine_site_info';
+const RELEASES_OVERRIDES_STORAGE_KEY = 'voicine_releases_overrides';
 
 const DEFAULT_SITE_INFO: SiteInfo = {
   name: 'Voicine',
@@ -186,14 +187,54 @@ export default function App() {
     }
   }, []);
 
+  const applyReleaseOverrides = useCallback((list: ApkRelease[]): ApkRelease[] => {
+    try {
+      const raw = localStorage.getItem(RELEASES_OVERRIDES_STORAGE_KEY);
+      if (!raw) return list;
+      const overrides = JSON.parse(raw) as Record<string, Partial<ReleasePatch>>;
+      if (!overrides || typeof overrides !== 'object') return list;
+      return list
+        .map((rel) => {
+          const patch = overrides[rel.id];
+          if (!patch) return rel;
+          return {
+            ...rel,
+            appName: typeof patch.appName === 'string' && patch.appName.trim() ? patch.appName : rel.appName,
+            version: typeof patch.version === 'string' && patch.version.trim() ? patch.version : rel.version,
+            notes: typeof patch.notes === 'string' && patch.notes.trim() ? patch.notes : rel.notes,
+            uploadedAt:
+              typeof patch.uploadedAt === 'string' && !Number.isNaN(new Date(patch.uploadedAt).getTime())
+                ? patch.uploadedAt
+                : rel.uploadedAt,
+          };
+        })
+        .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+    } catch {
+      return list;
+    }
+  }, []);
+
   const loadReleases = useCallback(async () => {
     setError(null);
     const apiData = await fetchJsonIfValid<ReleasesResponse>('/api/releases');
     if (apiData && Array.isArray(apiData.releases)) {
       setDownloadApiAvailable(true);
+      const persistentStore =
+        apiData.capabilities?.storageMode === 'cloudflare-kv' ||
+        apiData.capabilities?.storageMode === 'cloudflare-r2' ||
+        apiData.capabilities?.storageMode === 'vercel-blob' ||
+        apiData.capabilities?.storageMode === 'local';
+      if (persistentStore) {
+        try {
+          localStorage.removeItem(RELEASES_OVERRIDES_STORAGE_KEY);
+        } catch {
+          // Ignore storage restrictions
+        }
+      }
       if (apiData.releases.length > 0) {
-        setReleases(apiData.releases);
-        setLatest(apiData.latest ?? apiData.releases[0] ?? null);
+        const list = persistentStore ? apiData.releases : applyReleaseOverrides(apiData.releases);
+        setReleases(list);
+        setLatest(list[0] ?? null);
         setLoading(false);
         return;
       }
@@ -203,8 +244,10 @@ export default function App() {
 
     const staticList = await fetchJsonIfValid<ApkRelease[]>('/releases.json');
     if (Array.isArray(staticList) && staticList.length > 0) {
-      const sorted = [...staticList].sort(
-        (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
+      const sorted = applyReleaseOverrides(
+        [...staticList].sort(
+          (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
+        ),
       );
       setReleases(sorted);
       setLatest(sorted[0] ?? null);
@@ -212,10 +255,11 @@ export default function App() {
       return;
     }
 
-    setReleases(DEFAULT_RELEASES);
-    setLatest(DEFAULT_RELEASES[0] ?? null);
+    const fallback = applyReleaseOverrides(DEFAULT_RELEASES);
+    setReleases(fallback);
+    setLatest(fallback[0] ?? null);
     setLoading(false);
-  }, []);
+  }, [applyReleaseOverrides]);
 
   useEffect(() => {
     void loadSiteInfo();
@@ -267,6 +311,61 @@ export default function App() {
       // Ignore storage errors
     }
     return { persisted };
+  }
+
+  async function handleUpdateRelease(
+    id: string,
+    patch: ReleasePatch,
+  ): Promise<{ persisted: boolean; releases: ApkRelease[] }> {
+    if (!publisherToken) {
+      throw new Error('Admin session required.');
+    }
+    const res = await fetch(`/api/releases/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${publisherToken}`,
+      },
+      body: JSON.stringify(patch),
+    });
+    if (res.status === 401) {
+      setPublisherToken(null);
+      throw new Error('Admin session expired. Please sign in again.');
+    }
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (!contentType.includes('application/json')) {
+      throw new Error('Admin API is not active on this deployment yet.');
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      releases?: ApkRelease[];
+      persisted?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !Array.isArray(data.releases)) {
+      throw new Error(data.error || 'Could not update version.');
+    }
+
+    const persisted = Boolean(data.persisted);
+    const nextList = [...data.releases].sort(
+      (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
+    );
+    setReleases(nextList);
+    setLatest(nextList[0] ?? null);
+
+    try {
+      if (persisted) {
+        localStorage.removeItem(RELEASES_OVERRIDES_STORAGE_KEY);
+      } else {
+        const raw = localStorage.getItem(RELEASES_OVERRIDES_STORAGE_KEY);
+        const existing = raw ? (JSON.parse(raw) as Record<string, ReleasePatch>) : {};
+        existing[id] = patch;
+        localStorage.setItem(RELEASES_OVERRIDES_STORAGE_KEY, JSON.stringify(existing));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    return { persisted, releases: nextList };
   }
 
   function handleDownloadTriggered(id: string) {
@@ -573,9 +672,12 @@ export default function App() {
         isOpen={uploadModalOpen}
         token={publisherToken}
         siteInfo={siteInfo}
+        releases={releases}
+        latestId={latest?.id ?? null}
         onAuthenticated={setPublisherToken}
         onClose={() => setUploadModalOpen(false)}
         onSaveSiteInfo={handleSaveSiteInfo}
+        onUpdateRelease={handleUpdateRelease}
       />
     </div>
   );

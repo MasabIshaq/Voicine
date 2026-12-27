@@ -11,12 +11,18 @@ interface R2BucketLike {
   resumeMultipartUpload(key: string, uploadId: string): any;
 }
 
+interface KVNamespaceLike {
+  get(key: string, type?: 'text' | 'json'): Promise<any>;
+  put(key: string, value: string): Promise<void>;
+}
+
 interface AssetsBinding {
   fetch(input: RequestInfo | URL): Promise<Response>;
 }
 
 interface WorkerEnv {
   ASSETS?: AssetsBinding;
+  VOICINE_KV?: KVNamespaceLike;
   APKS_BUCKET?: R2BucketLike;
   ADMIN_PASSCODE?: string;
   SESSION_SECRET?: string;

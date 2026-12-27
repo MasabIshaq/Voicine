@@ -1,23 +1,40 @@
 import { useEffect, useState } from 'react';
-import { KeyRound, Lock, Save, X } from 'lucide-react';
-import type { AuthStatusResponse, SiteInfo } from '../types/release';
+import { Calendar, Check, Copy, KeyRound, Lock, Save, X } from 'lucide-react';
+import type { ApkRelease, AuthStatusResponse, ReleasePatch, SiteInfo } from '../types/release';
+import { formatDateTime } from '../types/release';
 
 interface UploadApkModalProps {
   isOpen: boolean;
   token: string | null;
   siteInfo: SiteInfo;
+  releases: ApkRelease[];
+  latestId: string | null;
   onAuthenticated: (token: string) => void;
   onClose: () => void;
   onSaveSiteInfo: (next: SiteInfo) => Promise<{ persisted: boolean }>;
+  onUpdateRelease: (
+    id: string,
+    patch: ReleasePatch,
+  ) => Promise<{ persisted: boolean; releases: ApkRelease[] }>;
+}
+
+function toDateTimeLocalValue(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function UploadApkModal({
   isOpen,
   token,
   siteInfo,
+  releases,
+  latestId,
   onAuthenticated,
   onClose,
   onSaveSiteInfo,
+  onUpdateRelease,
 }: UploadApkModalProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [apiUnavailable, setApiUnavailable] = useState(false);
@@ -25,12 +42,29 @@ export function UploadApkModal({
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
+  const [activeTab, setActiveTab] = useState<'site' | 'versions'>('site');
+
+  // Site info editor state
   const [name, setName] = useState(siteInfo.name);
   const [version, setVersion] = useState(siteInfo.version);
   const [description, setDescription] = useState(siteInfo.description);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [needsGitHubCopySite, setNeedsGitHubCopySite] = useState(false);
+  const [copiedSiteJson, setCopiedSiteJson] = useState(false);
+
+  // Per-release editor state
+  const [selectedReleaseId, setSelectedReleaseId] = useState<string>('');
+  const [relName, setRelName] = useState('');
+  const [relVersion, setRelVersion] = useState('');
+  const [relNotes, setRelNotes] = useState('');
+  const [relPublishedAt, setRelPublishedAt] = useState('');
+  const [relSaving, setRelSaving] = useState(false);
+  const [relError, setRelError] = useState<string | null>(null);
+  const [relNotice, setRelNotice] = useState<string | null>(null);
+  const [needsGitHubCopyReleases, setNeedsGitHubCopyReleases] = useState(false);
+  const [copiedReleasesJson, setCopiedReleasesJson] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -38,6 +72,10 @@ export function UploadApkModal({
     setAuthError(null);
     setSaveError(null);
     setSaveNotice(null);
+    setRelError(null);
+    setRelNotice(null);
+    setNeedsGitHubCopySite(false);
+    setNeedsGitHubCopyReleases(false);
     setApiUnavailable(false);
     setName(siteInfo.name);
     setVersion(siteInfo.version);
@@ -70,7 +108,34 @@ export function UploadApkModal({
     };
   }, [isOpen, siteInfo.name, siteInfo.version, siteInfo.description]);
 
+  // Keep selected release synced when modal opens or release list updates
+  useEffect(() => {
+    if (!isOpen || releases.length === 0) return;
+    const exists = releases.some((r) => r.id === selectedReleaseId);
+    const chosenId = exists ? selectedReleaseId : releases[0].id;
+    if (chosenId !== selectedReleaseId) {
+      setSelectedReleaseId(chosenId);
+    }
+    const target = releases.find((r) => r.id === chosenId);
+    if (target) {
+      setRelName(target.appName);
+      setRelVersion(target.version);
+      setRelNotes(target.notes);
+      setRelPublishedAt(toDateTimeLocalValue(target.uploadedAt));
+    }
+  }, [isOpen, releases, selectedReleaseId]);
+
   if (!isOpen) return null;
+
+  function selectRelease(release: ApkRelease) {
+    setSelectedReleaseId(release.id);
+    setRelName(release.appName);
+    setRelVersion(release.version);
+    setRelNotes(release.notes);
+    setRelPublishedAt(toDateTimeLocalValue(release.uploadedAt));
+    setRelError(null);
+    setRelNotice(null);
+  }
 
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -112,10 +177,11 @@ export function UploadApkModal({
     }
   }
 
-  async function handleSave(e: React.FormEvent) {
+  async function handleSaveSite(e: React.FormEvent) {
     e.preventDefault();
     setSaveError(null);
     setSaveNotice(null);
+    setNeedsGitHubCopySite(false);
 
     const nextName = name.trim();
     const nextVersion = version.trim();
@@ -132,15 +198,92 @@ export function UploadApkModal({
         version: nextVersion,
         description: nextDescription,
       });
-      setSaveNotice(
-        result.persisted
-          ? 'Changes saved and live for all visitors.'
-          : 'Updated in this browser. To persist for all visitors without R2, update public/site-info.json in GitHub.',
-      );
+      if (result.persisted) {
+        setSaveNotice('Saved and live for all visitors.');
+      } else {
+        setNeedsGitHubCopySite(true);
+        setSaveNotice(
+          'Saved in this browser only. Bind a free Cloudflare KV namespace (VOICINE_KV, no card needed) to save for everyone automatically—or copy site-info.json into GitHub.',
+        );
+      }
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save changes.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSaveRelease(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedReleaseId) return;
+    setRelError(null);
+    setRelNotice(null);
+    setNeedsGitHubCopyReleases(false);
+
+    const nextName = relName.trim();
+    const nextVersion = relVersion.trim();
+    const nextNotes = relNotes.trim();
+    if (!nextName || !nextVersion || !nextNotes) {
+      setRelError('Name, version, and description are all required.');
+      return;
+    }
+
+    const parsedDate = relPublishedAt ? new Date(relPublishedAt) : null;
+    if (!parsedDate || Number.isNaN(parsedDate.getTime())) {
+      setRelError('Please select a valid published date and time.');
+      return;
+    }
+
+    setRelSaving(true);
+    try {
+      const result = await onUpdateRelease(selectedReleaseId, {
+        appName: nextName,
+        version: nextVersion,
+        notes: nextNotes,
+        uploadedAt: parsedDate.toISOString(),
+      });
+      if (result.persisted) {
+        setRelNotice('Version updated and live for all visitors.');
+      } else {
+        setNeedsGitHubCopyReleases(true);
+        setRelNotice(
+          'Updated in this browser only. Bind free Cloudflare KV (VOICINE_KV) to save for everyone—or copy releases.json into GitHub.',
+        );
+      }
+    } catch (err) {
+      setRelError(err instanceof Error ? err.message : 'Could not update version.');
+    } finally {
+      setRelSaving(false);
+    }
+  }
+
+  async function handleCopySiteJson() {
+    try {
+      await navigator.clipboard.writeText(
+        JSON.stringify(
+          {
+            name: name.trim() || siteInfo.name,
+            version: version.trim() || siteInfo.version,
+            description: description.trim() || siteInfo.description,
+          },
+          null,
+          2,
+        ),
+      );
+      setCopiedSiteJson(true);
+      setTimeout(() => setCopiedSiteJson(false), 1800);
+    } catch {
+      // Clipboard may be unavailable
+    }
+  }
+
+  async function handleCopyReleasesJson() {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(releases, null, 2));
+      setCopiedReleasesJson(true);
+      setTimeout(() => setCopiedReleasesJson(false), 1800);
+    } catch {
+      // Clipboard may be unavailable
     }
   }
 
@@ -151,14 +294,15 @@ export function UploadApkModal({
       aria-labelledby="admin-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
     >
-      <div className="w-full max-w-md bg-white border border-neutral-200 rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div className="w-full max-w-lg bg-white border border-neutral-200 rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
         <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between gap-4 shrink-0">
           <div>
             <h2 id="admin-modal-title" className="font-display text-lg font-bold text-neutral-950">
               {token ? `${siteInfo.name} Admin Panel` : 'Admin Verification'}
             </h2>
             <p className="text-xs text-neutral-500">
-              Go Projects · {token ? 'Edit name, version, and description' : 'Sign in to continue'}
+              Go Projects ·{' '}
+              {token ? 'Edit name, version, description, and publish dates' : 'Sign in to continue'}
             </p>
           </div>
           <button
@@ -193,12 +337,12 @@ export function UploadApkModal({
                   ) : authStatus?.mode === 'claim' ? (
                     <>
                       <strong className="text-neutral-950">First-time setup:</strong> Create an admin
-                      passcode to edit the app name, version, and description.
+                      passcode to edit the app name, version, description, and release dates.
                     </>
                   ) : (
                     <>
                       <strong className="text-neutral-950">Admin sign-in:</strong> Enter your admin
-                      passcode to edit the app name, version, and description.
+                      passcode to edit the app name, version, description, and release dates.
                     </>
                   )}
                 </div>
@@ -255,93 +399,319 @@ export function UploadApkModal({
               </div>
             </form>
           ) : (
-            <form onSubmit={handleSave} className="p-6 space-y-4">
-              <div>
-                <label
-                  htmlFor="site-app-name"
-                  className="block text-xs font-medium text-neutral-700 mb-1.5"
-                >
-                  Name
-                </label>
-                <input
-                  id="site-app-name"
-                  type="text"
-                  required
-                  maxLength={60}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Voicine"
-                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="site-app-version"
-                  className="block text-xs font-medium text-neutral-700 mb-1.5"
-                >
-                  Version
-                </label>
-                <input
-                  id="site-app-version"
-                  type="text"
-                  required
-                  maxLength={32}
-                  value={version}
-                  onChange={(e) => setVersion(e.target.value)}
-                  placeholder="13"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="site-app-description"
-                  className="block text-xs font-medium text-neutral-700 mb-1.5"
-                >
-                  Description
-                </label>
-                <textarea
-                  id="site-app-description"
-                  rows={4}
-                  required
-                  maxLength={500}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Describe your app..."
-                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950 resize-none"
-                />
-              </div>
-
-              {saveError && (
-                <p className="text-xs text-red-600 font-medium" role="alert">
-                  {saveError}
-                </p>
-              )}
-              {saveNotice && (
-                <p className="text-xs text-neutral-700 font-medium" role="status">
-                  {saveNotice}
-                </p>
-              )}
-
-              <div className="flex items-center justify-end gap-3 pt-2">
+            <div>
+              <div className="px-6 pt-4 border-b border-neutral-200 flex items-center gap-6">
                 <button
                   type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-sm font-medium text-neutral-700 hover:text-neutral-950 cursor-pointer"
+                  onClick={() => setActiveTab('site')}
+                  className={`pb-3 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                    activeTab === 'site'
+                      ? 'border-neutral-950 text-neutral-950'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-950'
+                  }`}
                 >
-                  Close
+                  Site Details
                 </button>
                 <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium bg-neutral-950 text-white rounded-lg hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
+                  type="button"
+                  onClick={() => setActiveTab('versions')}
+                  className={`pb-3 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                    activeTab === 'versions'
+                      ? 'border-neutral-950 text-neutral-950'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-950'
+                  }`}
                 >
-                  <Save className="w-4 h-4" />
-                  {saving ? 'Saving...' : 'Save Changes'}
+                  All Versions ({releases.length})
                 </button>
               </div>
-            </form>
+
+              {activeTab === 'site' ? (
+                <form onSubmit={handleSaveSite} className="p-6 space-y-4">
+                  <div>
+                    <label
+                      htmlFor="site-app-name"
+                      className="block text-xs font-medium text-neutral-700 mb-1.5"
+                    >
+                      Name
+                    </label>
+                    <input
+                      id="site-app-name"
+                      type="text"
+                      required
+                      maxLength={60}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Voicine"
+                      className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="site-app-version"
+                      className="block text-xs font-medium text-neutral-700 mb-1.5"
+                    >
+                      Version
+                    </label>
+                    <input
+                      id="site-app-version"
+                      type="text"
+                      required
+                      maxLength={32}
+                      value={version}
+                      onChange={(e) => setVersion(e.target.value)}
+                      placeholder="13"
+                      className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="site-app-description"
+                      className="block text-xs font-medium text-neutral-700 mb-1.5"
+                    >
+                      Description
+                    </label>
+                    <textarea
+                      id="site-app-description"
+                      rows={4}
+                      required
+                      maxLength={500}
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Describe your app..."
+                      className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950 resize-none"
+                    />
+                  </div>
+
+                  {saveError && (
+                    <p className="text-xs text-red-600 font-medium" role="alert">
+                      {saveError}
+                    </p>
+                  )}
+                  {saveNotice && (
+                    <div
+                      className="p-3 rounded-lg bg-neutral-50 border border-neutral-200 text-xs text-neutral-700 space-y-2"
+                      role="status"
+                    >
+                      <p>{saveNotice}</p>
+                      {needsGitHubCopySite && (
+                        <button
+                          type="button"
+                          onClick={handleCopySiteJson}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium bg-white border border-neutral-300 rounded-md hover:bg-neutral-100 cursor-pointer"
+                        >
+                          {copiedSiteJson ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              Copied site-info.json
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              Copy site-info.json
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-4 py-2 text-sm font-medium text-neutral-700 hover:text-neutral-950 cursor-pointer"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium bg-neutral-950 text-white rounded-lg hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Save className="w-4 h-4" />
+                      {saving ? 'Saving...' : 'Save Changes'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="p-6 space-y-5">
+                  {releases.length === 0 ? (
+                    <p className="text-sm text-neutral-500">No versions found yet.</p>
+                  ) : (
+                    <>
+                      <div className="space-y-2">
+                        <p className="text-xs font-medium text-neutral-700">
+                          Choose a version to edit
+                        </p>
+                        <div className="grid grid-cols-1 gap-2 max-h-40 overflow-y-auto pr-1">
+                          {releases.map((rel) => {
+                            const selected = rel.id === selectedReleaseId;
+                            const isLatest = rel.id === latestId;
+                            return (
+                              <button
+                                key={rel.id}
+                                type="button"
+                                onClick={() => selectRelease(rel)}
+                                className={`w-full text-left px-3.5 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'border-neutral-950 bg-neutral-50'
+                                    : 'border-neutral-200 bg-white hover:bg-neutral-50'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="font-semibold text-neutral-950 truncate">
+                                    {rel.appName}{' '}
+                                    <span className="font-mono tabular-nums">v{rel.version}</span>
+                                  </span>
+                                  <span className="text-[11px] font-medium text-neutral-500 shrink-0">
+                                    {isLatest ? 'Latest' : 'Older'}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
+                                  Published {formatDateTime(rel.uploadedAt)}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <form onSubmit={handleSaveRelease} className="space-y-4 pt-2 border-t border-neutral-200">
+                        <div>
+                          <label
+                            htmlFor="rel-app-name"
+                            className="block text-xs font-medium text-neutral-700 mb-1.5"
+                          >
+                            Name
+                          </label>
+                          <input
+                            id="rel-app-name"
+                            type="text"
+                            required
+                            maxLength={80}
+                            value={relName}
+                            onChange={(e) => setRelName(e.target.value)}
+                            placeholder="Voicine"
+                            className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label
+                              htmlFor="rel-version"
+                              className="block text-xs font-medium text-neutral-700 mb-1.5"
+                            >
+                              Version
+                            </label>
+                            <input
+                              id="rel-version"
+                              type="text"
+                              required
+                              maxLength={32}
+                              value={relVersion}
+                              onChange={(e) => setRelVersion(e.target.value)}
+                              placeholder="13"
+                              className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="rel-published-at"
+                              className="block text-xs font-medium text-neutral-700 mb-1.5 flex items-center gap-1.5"
+                            >
+                              <Calendar className="w-3.5 h-3.5" />
+                              Published Date &amp; Time
+                            </label>
+                            <input
+                              id="rel-published-at"
+                              type="datetime-local"
+                              required
+                              value={relPublishedAt}
+                              onChange={(e) => setRelPublishedAt(e.target.value)}
+                              className="w-full px-3 py-2.5 text-xs font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="rel-notes"
+                            className="block text-xs font-medium text-neutral-700 mb-1.5"
+                          >
+                            Description
+                          </label>
+                          <textarea
+                            id="rel-notes"
+                            rows={3}
+                            required
+                            maxLength={800}
+                            value={relNotes}
+                            onChange={(e) => setRelNotes(e.target.value)}
+                            placeholder="Describe what changed in this version..."
+                            className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950 resize-none"
+                          />
+                        </div>
+
+                        {relError && (
+                          <p className="text-xs text-red-600 font-medium" role="alert">
+                            {relError}
+                          </p>
+                        )}
+                        {relNotice && (
+                          <div
+                            className="p-3 rounded-lg bg-neutral-50 border border-neutral-200 text-xs text-neutral-700 space-y-2"
+                            role="status"
+                          >
+                            <p>{relNotice}</p>
+                            {needsGitHubCopyReleases && (
+                              <button
+                                type="button"
+                                onClick={handleCopyReleasesJson}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium bg-white border border-neutral-300 rounded-md hover:bg-neutral-100 cursor-pointer"
+                              >
+                                {copiedReleasesJson ? (
+                                  <>
+                                    <Check className="w-3 h-3" />
+                                    Copied releases.json
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    Copy releases.json
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-3 pt-2">
+                          <button
+                            type="button"
+                            onClick={onClose}
+                            className="px-4 py-2 text-sm font-medium text-neutral-700 hover:text-neutral-950 cursor-pointer"
+                          >
+                            Close
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={relSaving}
+                            className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium bg-neutral-950 text-white rounded-lg hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Save className="w-4 h-4" />
+                            {relSaving ? 'Saving...' : 'Save Version'}
+                          </button>
+                        </div>
+                      </form>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

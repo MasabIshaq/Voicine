@@ -17,9 +17,16 @@ export interface ApkRelease {
 }
 
 export interface ServerCapabilities {
-  storageMode: 'cloudflare-r2' | 'ephemeral-cloudflare' | 'vercel-blob' | 'ephemeral-vercel' | 'local';
+  storageMode:
+    | 'cloudflare-kv'
+    | 'cloudflare-r2'
+    | 'ephemeral-cloudflare'
+    | 'vercel-blob'
+    | 'ephemeral-vercel'
+    | 'local';
   isVercel: boolean;
   isCloudflare?: boolean;
+  kvConfigured?: boolean;
   r2Configured?: boolean;
   blobConfigured: boolean;
   blobAuthMode?: 'read-write' | 'oidc-store' | 'none';
@@ -52,6 +59,13 @@ export interface SiteInfo {
   description: string;
 }
 
+export interface ReleasePatch {
+  appName: string;
+  version: string;
+  notes: string;
+  uploadedAt: string;
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -67,6 +81,22 @@ export function formatDate(iso: string): string {
       day: 'numeric',
       year: 'numeric',
     }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+export function formatDateTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(d);
   } catch {
     return iso;
   }

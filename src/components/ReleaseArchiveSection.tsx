@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Copy, Download, FileArchive, ShieldCheck, Upload } from 'lucide-react';
 import type { ApkRelease, SiteInfo } from '../types/release';
-import { formatBytes, formatDate } from '../types/release';
+import { formatBytes, formatDateTime } from '../types/release';
 
 interface ReleaseArchiveSectionProps {
   siteInfo: SiteInfo;
@@ -52,7 +52,7 @@ export function ReleaseArchiveSection({
               Open Android Distribution · Latest Release Always Active
             </p>
             <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-neutral-950">
-              Get Voicine APK
+              Get {siteInfo.name} APK
             </h2>
           </div>
 
@@ -108,7 +108,9 @@ export function ReleaseArchiveSection({
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-500">
                     <span className="font-semibold text-neutral-950">Latest Free Release</span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">v{siteInfo.version}</span>
+                    <span>{latest.appName}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">v{latest.version}</span>
                     <span aria-hidden="true">·</span>
                     <span>Built by {latest.builder}</span>
                     <span aria-hidden="true">·</span>
@@ -116,11 +118,11 @@ export function ReleaseArchiveSection({
                   </div>
 
                   <h3 className="font-display text-2xl font-bold text-neutral-950 truncate">
-                    {latest.originalFilename}
+                    {latest.appName} v{latest.version}
                   </h3>
 
                   <p className="text-sm text-neutral-600 leading-relaxed max-w-2xl">
-                    {siteInfo.description}
+                    {latest.notes || siteInfo.description}
                   </p>
 
                   <div className="pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-neutral-600">
@@ -171,7 +173,7 @@ export function ReleaseArchiveSection({
                     Download APK v{latest.version} Free
                   </a>
                   <span className="text-xs text-neutral-500 text-center lg:text-right">
-                    Published {formatDate(latest.uploadedAt)} · {latest.originalFilename}
+                    Published {formatDateTime(latest.uploadedAt)} · {latest.originalFilename}
                   </span>
                 </div>
               </div>
@@ -191,20 +193,26 @@ export function ReleaseArchiveSection({
                       key={rel.id}
                       className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-neutral-950">
+                          <span>{rel.appName}</span>
                           <span className="font-mono tabular-nums">v{rel.version}</span>
                           <span aria-hidden="true" className="text-neutral-400">·</span>
                           <span className="text-xs font-normal text-neutral-500 truncate">
                             {rel.originalFilename}
                           </span>
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500 font-mono tabular-nums">
+                        {rel.notes && (
+                          <p className="text-xs text-neutral-600 leading-relaxed max-w-2xl">
+                            {rel.notes}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500 font-mono tabular-nums">
                           <span>{rel.sizeBytes > 0 ? formatBytes(rel.sizeBytes) : 'External Link'}</span>
                           <span>·</span>
                           <span>{rel.minAndroid}</span>
                           <span>·</span>
-                          <span>{formatDate(rel.uploadedAt)}</span>
+                          <span>Published {formatDateTime(rel.uploadedAt)}</span>
                           <span>·</span>
                           <span>{rel.downloads.toLocaleString()} downloads</span>
                         </div>

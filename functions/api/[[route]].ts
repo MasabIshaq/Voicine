@@ -49,11 +49,17 @@ interface R2BucketBinding {
   resumeMultipartUpload(key: string, uploadId: string): R2MultipartUpload;
 }
 
+interface KVNamespaceLike {
+  get(key: string, type?: 'text' | 'json'): Promise<any>;
+  put(key: string, value: string): Promise<void>;
+}
+
 interface AssetsBinding {
   fetch(input: RequestInfo | URL): Promise<Response>;
 }
 
 interface Env {
+  VOICINE_KV?: KVNamespaceLike;
   APKS_BUCKET?: R2BucketBinding;
   ASSETS?: AssetsBinding;
   ADMIN_PASSCODE?: string;
@@ -261,16 +267,37 @@ function validateExternalApkUrl(rawUrl: string): string | null {
   }
 }
 
-async function readReleases(bucket?: R2BucketBinding): Promise<ApkRelease[]> {
+function sortReleasesNewest(releases: ApkRelease[]): ApkRelease[] {
+  return [...releases].sort(
+    (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
+  );
+}
+
+function parseValidIsoDate(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const parsed = new Date(raw.trim());
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
+}
+
+async function readReleases(bucket?: R2BucketBinding, kv?: KVNamespaceLike): Promise<ApkRelease[]> {
+  if (kv) {
+    try {
+      const parsed = await kv.get(RELEASES_KEY, 'json');
+      if (Array.isArray(parsed)) {
+        return sortReleasesNewest(parsed as ApkRelease[]);
+      }
+    } catch {
+      // Fall through to R2
+    }
+  }
   if (!bucket) return [];
   try {
     const obj = await bucket.get(RELEASES_KEY);
     if (!obj) return [];
     const parsed = await obj.json<unknown>();
     if (!Array.isArray(parsed)) return [];
-    return (parsed as ApkRelease[]).sort(
-      (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
-    );
+    return sortReleasesNewest(parsed as ApkRelease[]);
   } catch {
     return [];
   }
@@ -360,13 +387,27 @@ async function streamExternalApk(rawUrl: string, downloadName: string): Promise<
   return json({ error: 'Could not retrieve APK binary after redirects.' }, 502);
 }
 
-async function writeReleases(bucket: R2BucketBinding, releases: ApkRelease[]): Promise<void> {
-  await bucket.put(RELEASES_KEY, JSON.stringify(releases, null, 2), {
-    httpMetadata: {
-      contentType: 'application/json; charset=utf-8',
-      cacheControl: 'no-store',
-    },
-  });
+async function writeReleases(
+  releases: ApkRelease[],
+  bucket?: R2BucketBinding,
+  kv?: KVNamespaceLike,
+): Promise<boolean> {
+  const sorted = sortReleasesNewest(releases);
+  const serialized = JSON.stringify(sorted, null, 2);
+  if (kv) {
+    await kv.put(RELEASES_KEY, serialized);
+    return true;
+  }
+  if (bucket) {
+    await bucket.put(RELEASES_KEY, serialized, {
+      httpMetadata: {
+        contentType: 'application/json; charset=utf-8',
+        cacheControl: 'no-store',
+      },
+    });
+    return true;
+  }
+  return false;
 }
 
 async function readAdminRecord(bucket?: R2BucketBinding): Promise<AdminRecord | null> {
@@ -475,14 +516,19 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
   const method = request.method.toUpperCase();
   const bucket = env.APKS_BUCKET;
+  const kv = env.VOICINE_KV;
   const hasR2 = Boolean(bucket);
+  const hasKv = Boolean(kv);
+  const hasMetaStore = hasKv || hasR2;
+  const storageMode = hasKv ? 'cloudflare-kv' : hasR2 ? 'cloudflare-r2' : 'ephemeral-cloudflare';
   const adminEnvConfigured = (env.ADMIN_PASSCODE ?? '').trim().length > 0;
 
   // Health check
   if (pathname === '/api/health' && method === 'GET') {
     return json({
       status: 'ok',
-      storageMode: hasR2 ? 'cloudflare-r2' : 'ephemeral-cloudflare',
+      storageMode,
+      kvConfigured: hasKv,
       r2Configured: hasR2,
     });
   }
@@ -562,6 +608,23 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   // Public editable site details (name, version, description)
   if (pathname === '/api/site-info' && method === 'GET') {
+    if (kv) {
+      try {
+        const parsed = (await kv.get(SITE_INFO_KEY, 'json')) as Partial<typeof DEFAULT_SITE_INFO> | null;
+        if (parsed && typeof parsed === 'object') {
+          return json({
+            siteInfo: {
+              name: sanitizeText(parsed.name, DEFAULT_SITE_INFO.name, 60),
+              version: sanitizeText(parsed.version, DEFAULT_SITE_INFO.version, 32),
+              description: sanitizeText(parsed.description, DEFAULT_SITE_INFO.description, 500),
+            },
+            persisted: true,
+          });
+        }
+      } catch {
+        // Fall through to R2 / static
+      }
+    }
     if (bucket) {
       try {
         const obj = await bucket.get(SITE_INFO_KEY);
@@ -591,20 +654,20 @@ export async function onRequest(context: PagesContext): Promise<Response> {
               version: sanitizeText(parsed.version, DEFAULT_SITE_INFO.version, 32),
               description: sanitizeText(parsed.description, DEFAULT_SITE_INFO.description, 500),
             },
-            persisted: Boolean(bucket),
+            persisted: hasMetaStore,
           });
         }
       } catch {
         // Fall through to defaults
       }
     }
-    return json({ siteInfo: DEFAULT_SITE_INFO, persisted: Boolean(bucket) });
+    return json({ siteInfo: DEFAULT_SITE_INFO, persisted: hasMetaStore });
   }
 
-  // Public release catalog (reads R2 when bound, otherwise static /releases.json)
+  // Public release catalog (reads KV/R2 when bound, otherwise static /releases.json)
   if (pathname === '/api/releases' && method === 'GET') {
-    const r2Releases = await readReleases(bucket);
-    const releases = r2Releases.length > 0 ? r2Releases : await readStaticReleases(env, request.url);
+    const storedReleases = await readReleases(bucket, kv);
+    const releases = storedReleases.length > 0 ? storedReleases : await readStaticReleases(env, request.url);
     return json({
       app: {
         name: 'Voicine',
@@ -613,9 +676,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         defaultEdition: '',
       },
       capabilities: {
-        storageMode: hasR2 ? 'cloudflare-r2' : 'ephemeral-cloudflare',
+        storageMode,
         isVercel: false,
         isCloudflare: true,
+        kvConfigured: hasKv,
         r2Configured: hasR2,
         blobConfigured: false,
         blobAuthMode: 'none',
@@ -632,9 +696,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const requestedId = pathname.startsWith('/api/apk/download/')
       ? decodeURIComponent(pathname.slice('/api/apk/download/'.length)).trim()
       : '';
-    const r2Releases = await readReleases(bucket);
-    const usingR2 = r2Releases.length > 0 && Boolean(bucket);
-    const releases = usingR2 ? r2Releases : await readStaticReleases(env, request.url);
+    const storedReleases = await readReleases(bucket, kv);
+    const usingStored = storedReleases.length > 0 && hasMetaStore;
+    const releases = usingStored ? storedReleases : await readStaticReleases(env, request.url);
     const target = requestedId ? releases.find((r) => r.id === requestedId) : releases[0];
     if (!target) {
       return json({ error: 'No APK release has been uploaded yet.' }, 404);
@@ -643,19 +707,19 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const downloadName = sanitizeDownloadFilename(target.originalFilename);
 
     if (target.sourceType === 'external' && target.externalUrl) {
-      if (usingR2 && bucket) {
+      if (usingStored && hasMetaStore) {
         target.downloads += 1;
-        context.waitUntil(writeReleases(bucket, releases));
+        context.waitUntil(writeReleases(releases, bucket, kv));
       }
       return streamExternalApk(target.externalUrl, downloadName);
     }
 
-    if (usingR2 && bucket && target.sourceType === 'r2' && target.storedFilename && isValidBuildKey(target.storedFilename)) {
+    if (usingStored && bucket && target.sourceType === 'r2' && target.storedFilename && isValidBuildKey(target.storedFilename)) {
       const object = await bucket.get(target.storedFilename);
       if (!object) return json({ error: 'APK binary could not be found in R2 storage.' }, 404);
 
       target.downloads += 1;
-      context.waitUntil(writeReleases(bucket, releases));
+      context.waitUntil(writeReleases(releases, bucket, kv));
 
       return new Response(object.body, {
         status: 200,
@@ -685,6 +749,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       version: sanitizeText(body.version, DEFAULT_SITE_INFO.version, 32),
       description: sanitizeText(body.description, DEFAULT_SITE_INFO.description, 500),
     };
+    if (kv) {
+      await kv.put(SITE_INFO_KEY, JSON.stringify(nextInfo, null, 2));
+      return json({ siteInfo: nextInfo, persisted: true });
+    }
     if (bucket) {
       await bucket.put(SITE_INFO_KEY, JSON.stringify(nextInfo, null, 2), {
         httpMetadata: {
@@ -697,9 +765,44 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return json({ siteInfo: nextInfo, persisted: false });
   }
 
+  // Protected admin route: edit any release's name, version, description, and published date/time
+  if (pathname.startsWith('/api/releases/') && method === 'PATCH') {
+    const targetId = decodeURIComponent(pathname.slice('/api/releases/'.length)).trim();
+    if (!targetId) return json({ error: 'Release ID is required.' }, 400);
+
+    const stored = await readReleases(bucket, kv);
+    const currentList = stored.length > 0 ? stored : await readStaticReleases(env, request.url);
+    const idx = currentList.findIndex((r) => r.id === targetId);
+    if (idx === -1) {
+      return json({ error: 'Release not found.' }, 404);
+    }
+
+    const body = await readJsonBody(request);
+    const existing = currentList[idx];
+    const nextUploadedAt =
+      body.uploadedAt !== undefined ? parseValidIsoDate(body.uploadedAt) : existing.uploadedAt;
+    if (!nextUploadedAt) {
+      return json({ error: 'Please provide a valid published date and time.' }, 400);
+    }
+
+    const updated: ApkRelease = {
+      ...existing,
+      appName: sanitizeText(body.appName, existing.appName, 80),
+      version: sanitizeText(body.version, existing.version, 32),
+      notes: sanitizeText(body.notes, existing.notes, 800),
+      uploadedAt: nextUploadedAt,
+    };
+
+    const nextList = sortReleasesNewest(
+      currentList.map((r, i) => (i === idx ? updated : r)),
+    );
+    const persisted = await writeReleases(nextList, bucket, kv);
+    return json({ release: updated, releases: nextList, persisted });
+  }
+
   if (!bucket) {
     return json(
-      { error: 'R2 storage (APKS_BUCKET) is not bound. You can still update name, version, and description without R2.' },
+      { error: 'R2 storage (APKS_BUCKET) is not bound. You can still edit site details and releases (bind free KV VOICINE_KV to persist globally).' },
       400,
     );
   }
@@ -815,7 +918,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       uploadedAt: new Date().toISOString(),
     };
 
-    await writeReleases(bucket, [release, ...existing]);
+    await writeReleases([release, ...existing], bucket, kv);
     return json({ release }, 201);
   }
 
@@ -876,7 +979,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       uploadedAt: new Date().toISOString(),
     };
 
-    await writeReleases(bucket, [release, ...existing]);
+    await writeReleases([release, ...existing], bucket, kv);
     return json({ release }, 201);
   }
 
@@ -887,7 +990,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       return json({ deletedCount: 0, latest: releases[0] ?? null });
     }
     const [latestRelease, ...olderReleases] = releases;
-    await writeReleases(bucket, latestRelease ? [latestRelease] : []);
+    await writeReleases(latestRelease ? [latestRelease] : [], bucket, kv);
     const keysToDelete = olderReleases
       .filter((r) => r.sourceType === 'r2' && r.storedFilename && isValidBuildKey(r.storedFilename))
       .map((r) => r.storedFilename);
@@ -910,7 +1013,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       return json({ error: 'Release not found.' }, 404);
     }
     const [removed] = releases.splice(index, 1);
-    await writeReleases(bucket, releases);
+    await writeReleases(releases, bucket, kv);
     if (removed && removed.sourceType === 'r2' && removed.storedFilename && isValidBuildKey(removed.storedFilename)) {
       try {
         await bucket.delete(removed.storedFilename);

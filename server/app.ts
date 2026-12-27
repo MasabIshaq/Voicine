@@ -1009,6 +1009,55 @@ export function createExpressApp() {
     res.json({ deletedCount: olderReleases.length, latest: latestRelease ?? null });
   });
 
+  // Admin-only: Edit any release's name, version, description, and published date/time
+  app.patch('/api/releases/:id', requirePublisher, async (req, res) => {
+    const targetId = String(req.params.id || '').trim();
+    if (!targetId) {
+      res.status(400).json({ error: 'Release ID is required.' });
+      return;
+    }
+
+    const releases = await readReleases(req);
+    const index = releases.findIndex((r) => r.id === targetId);
+    if (index === -1) {
+      res.status(404).json({ error: 'Release not found.' });
+      return;
+    }
+
+    const existing = releases[index];
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    let nextUploadedAt = existing.uploadedAt;
+    if (body.uploadedAt !== undefined) {
+      const parsed = new Date(String(body.uploadedAt).trim());
+      if (Number.isNaN(parsed.getTime())) {
+        res.status(400).json({ error: 'Please provide a valid published date and time.' });
+        return;
+      }
+      nextUploadedAt = parsed.toISOString();
+    }
+
+    const sanitizeField = (val: unknown, fallback: string, maxLen: number): string => {
+      if (typeof val !== 'string') return fallback;
+      const trimmed = val.trim().slice(0, maxLen);
+      return trimmed.length > 0 ? trimmed : fallback;
+    };
+
+    const updated: ApkRelease = {
+      ...existing,
+      appName: sanitizeField(body.appName, existing.appName, 80),
+      version: sanitizeField(body.version, existing.version, 32),
+      notes: sanitizeField(body.notes, existing.notes, 800),
+      uploadedAt: nextUploadedAt,
+    };
+
+    const nextList = releases
+      .map((r, i) => (i === index ? updated : r))
+      .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+
+    await writeReleases(nextList, req);
+    res.json({ release: updated, releases: nextList, persisted: !IS_VERCEL || HAS_VERCEL_BLOB });
+  });
+
   app.delete('/api/releases/:id', requirePublisher, async (req, res) => {
     const targetId = String(req.params.id || '').trim();
     const releases = await readReleases(req);
