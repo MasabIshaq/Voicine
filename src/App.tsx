@@ -35,7 +35,7 @@ const DEFAULT_RELEASES: ApkRelease[] = [
     sha256: 'external-release-link',
     notes: 'Required update. Please install v13 to continue using Voicine.',
     downloads: 0,
-    uploadedAt: '2026-12-27T01:40:24Z',
+    uploadedAt: '2027-01-01T00:00:00Z',
   },
 ];
 
