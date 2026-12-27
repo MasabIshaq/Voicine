@@ -242,6 +242,10 @@ export default function App() {
       setPublisherToken(null);
       throw new Error('Admin session expired. Please sign in again.');
     }
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (!contentType.includes('application/json')) {
+      throw new Error('Admin API is not active on this deployment yet. Deploy the Worker script first.');
+    }
     const data = (await res.json().catch(() => ({}))) as {
       siteInfo?: SiteInfo;
       persisted?: boolean;

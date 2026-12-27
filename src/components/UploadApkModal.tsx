@@ -20,6 +20,7 @@ export function UploadApkModal({
   onSaveSiteInfo,
 }: UploadApkModalProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [apiUnavailable, setApiUnavailable] = useState(false);
   const [passcode, setPasscode] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
@@ -37,17 +38,32 @@ export function UploadApkModal({
     setAuthError(null);
     setSaveError(null);
     setSaveNotice(null);
+    setApiUnavailable(false);
     setName(siteInfo.name);
     setVersion(siteInfo.version);
     setDescription(siteInfo.description);
 
-    fetch('/api/auth/status')
-      .then((res) => res.json())
-      .then((data: AuthStatusResponse) => {
-        if (active) setAuthStatus(data);
+    fetch('/api/auth/status', { cache: 'no-store' })
+      .then(async (res) => {
+        const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+        if (!res.ok || !contentType.includes('application/json')) {
+          if (active) {
+            setApiUnavailable(true);
+            setAuthStatus(null);
+          }
+          return;
+        }
+        const data = (await res.json()) as AuthStatusResponse;
+        if (active) {
+          setApiUnavailable(false);
+          setAuthStatus(data);
+        }
       })
       .catch(() => {
-        if (active) setAuthStatus({ configured: false, mode: 'claim' });
+        if (active) {
+          setApiUnavailable(true);
+          setAuthStatus(null);
+        }
       });
     return () => {
       active = false;
@@ -74,6 +90,14 @@ export function UploadApkModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode: trimmed }),
       });
+      const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+      if (!contentType.includes('application/json')) {
+        setApiUnavailable(true);
+        setAuthError(
+          'Admin API is not active on this deployment yet. Deploy the Worker script (worker.ts and wrangler.jsonc) to enable sign-in.',
+        );
+        return;
+      }
       const data = (await res.json()) as { token?: string; error?: string };
       if (!res.ok || !data.token) {
         setAuthError(data.error || 'Authentication failed.');
@@ -157,7 +181,16 @@ export function UploadApkModal({
                   <Lock className="w-4 h-4 text-neutral-950 shrink-0 mt-0.5" />
                 )}
                 <div>
-                  {authStatus?.mode === 'claim' ? (
+                  {apiUnavailable ? (
+                    <>
+                      <strong className="text-neutral-950">Worker API not connected yet:</strong>{' '}
+                      This site is currently serving static files only. Push the included{' '}
+                      <span className="font-mono">worker.ts</span> and{' '}
+                      <span className="font-mono">wrangler.jsonc</span> to Cloudflare, then add{' '}
+                      <span className="font-mono">ADMIN_PASSCODE</span> under Runtime variables and
+                      secrets.
+                    </>
+                  ) : authStatus?.mode === 'claim' ? (
                     <>
                       <strong className="text-neutral-950">First-time setup:</strong> Create an admin
                       passcode to edit the app name, version, and description.
@@ -210,7 +243,7 @@ export function UploadApkModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={authLoading}
+                  disabled={authLoading || apiUnavailable}
                   className="px-5 py-2 text-sm font-medium bg-neutral-950 text-white rounded-lg hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
                 >
                   {authLoading
@@ -256,7 +289,7 @@ export function UploadApkModal({
                   maxLength={32}
                   value={version}
                   onChange={(e) => setVersion(e.target.value)}
-                  placeholder="12"
+                  placeholder="13"
                   className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-950"
                 />
               </div>

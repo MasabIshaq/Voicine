@@ -503,11 +503,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   // One-time admin claim (only when ADMIN_PASSCODE secret is unset and R2 has no admin.json yet)
   if (pathname === '/api/auth/claim' && method === 'POST') {
     if (adminEnvConfigured) {
-      return json({ error: 'Admin password is set in Cloudflare Pages secrets. Please sign in.' }, 409);
+      return json({ error: 'Admin password is set in Cloudflare secrets. Please sign in.' }, 409);
     }
     if (!bucket) {
       return json(
-        { error: 'Add ADMIN_PASSCODE in Cloudflare Pages Settings (or bind R2 bucket APKS_BUCKET first).' },
+        { error: 'Add ADMIN_PASSCODE in Cloudflare Settings -> Variables and Secrets first.' },
         400,
       );
     }
@@ -699,7 +699,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   if (!bucket) {
     return json(
-      { error: 'R2 bucket APKS_BUCKET is not bound. Go to Cloudflare Pages -> Settings -> Functions -> R2 bucket bindings.' },
+      { error: 'R2 storage (APKS_BUCKET) is not bound. You can still update name, version, and description without R2.' },
       400,
     );
   }
