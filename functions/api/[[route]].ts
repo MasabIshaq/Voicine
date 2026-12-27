@@ -49,8 +49,13 @@ interface R2BucketBinding {
   resumeMultipartUpload(key: string, uploadId: string): R2MultipartUpload;
 }
 
+interface AssetsBinding {
+  fetch(input: RequestInfo | URL): Promise<Response>;
+}
+
 interface Env {
   APKS_BUCKET?: R2BucketBinding;
+  ASSETS?: AssetsBinding;
   ADMIN_PASSCODE?: string;
   SESSION_SECRET?: string;
 }
@@ -88,6 +93,13 @@ interface AdminRecord {
 
 const RELEASES_KEY = 'meta/releases.json';
 const ADMIN_KEY = 'meta/admin.json';
+const SITE_INFO_KEY = 'meta/site.json';
+const DEFAULT_SITE_INFO = {
+  name: 'Voicine',
+  version: '13',
+  description:
+    'Voicine is a free chatting app delivering the familiar WhatsApp layout—Chats, Voice Notes, Status, and Calls—in a crisp black and white Android UI built by Go Projects. Sign up easily with Email and OTP verification, and download the APK free for everyone.',
+};
 const MAX_APK_BYTES = 250 * 1024 * 1024; // 250 MB
 const R2_PART_SIZE = 8 * 1024 * 1024; // 8 MB (>= 5 MB R2 minimum, << 100 MB request cap)
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
@@ -262,6 +274,90 @@ async function readReleases(bucket?: R2BucketBinding): Promise<ApkRelease[]> {
   } catch {
     return [];
   }
+}
+
+async function readStaticReleases(env: Env, requestUrl: string): Promise<ApkRelease[]> {
+  if (!env.ASSETS) return [];
+  try {
+    const res = await env.ASSETS.fetch(new URL('/releases.json', requestUrl));
+    if (!res.ok) return [];
+    const parsed = (await res.json()) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as Partial<ApkRelease>[])
+      .filter((r) => typeof r.id === 'string' && typeof r.externalUrl === 'string' && r.externalUrl.trim().length > 0)
+      .map((r) => ({
+        id: String(r.id),
+        appName: typeof r.appName === 'string' && r.appName.trim() ? r.appName.trim() : 'Voicine',
+        builder: typeof r.builder === 'string' && r.builder.trim() ? r.builder.trim() : 'Go Projects',
+        version: typeof r.version === 'string' && r.version.trim() ? r.version.trim() : '13',
+        edition: typeof r.edition === 'string' ? r.edition.trim() : '',
+        minAndroid: typeof r.minAndroid === 'string' && r.minAndroid.trim() ? r.minAndroid.trim() : 'Android 7.0+',
+        originalFilename: sanitizeDownloadFilename(typeof r.originalFilename === 'string' ? r.originalFilename : 'Voicine_v13.apk'),
+        storedFilename: '',
+        externalUrl: String(r.externalUrl).trim(),
+        sourceType: 'external' as const,
+        sizeBytes: typeof r.sizeBytes === 'number' && Number.isFinite(r.sizeBytes) ? r.sizeBytes : 0,
+        sha256: typeof r.sha256 === 'string' && r.sha256.trim() ? r.sha256.trim() : 'external-release-link',
+        notes:
+          typeof r.notes === 'string' && r.notes.trim()
+            ? r.notes.trim()
+            : 'Voicine release by Go Projects.',
+        downloads: typeof r.downloads === 'number' && Number.isFinite(r.downloads) ? r.downloads : 0,
+        uploadedAt:
+          typeof r.uploadedAt === 'string' && r.uploadedAt.trim()
+            ? r.uploadedAt.trim()
+            : new Date().toISOString(),
+      }))
+      .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+  } catch {
+    return [];
+  }
+}
+
+async function streamExternalApk(rawUrl: string, downloadName: string): Promise<Response> {
+  let currentUrl = validateExternalApkUrl(rawUrl);
+  if (!currentUrl) {
+    return json({ error: 'Invalid external APK URL.' }, 400);
+  }
+
+  for (let hop = 0; hop < 5; hop += 1) {
+    const upstream = await fetch(currentUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'Voicine-APK-Stream/1.0',
+        Accept: 'application/vnd.android.package-archive, application/octet-stream, */*',
+      },
+    });
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      const location = upstream.headers.get('location');
+      if (!location) break;
+      const nextUrl = validateExternalApkUrl(new URL(location, currentUrl).toString());
+      if (!nextUrl) {
+        return json({ error: 'Blocked unsafe redirect URL.' }, 502);
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    if (!upstream.ok || !upstream.body) {
+      return json({ error: `Could not fetch APK from release host (HTTP ${upstream.status}).` }, 502);
+    }
+
+    const headers = new Headers({
+      'Content-Type': 'application/vnd.android.package-archive',
+      'Content-Disposition': `attachment; filename="${downloadName}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'public, max-age=300',
+    });
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) headers.set('Content-Length', contentLength);
+
+    return new Response(upstream.body, { status: 200, headers });
+  }
+
+  return json({ error: 'Could not retrieve APK binary after redirects.' }, 502);
 }
 
 async function writeReleases(bucket: R2BucketBinding, releases: ApkRelease[]): Promise<void> {
@@ -464,15 +560,57 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return json({ valid: true });
   }
 
-  // Public release catalog
+  // Public editable site details (name, version, description)
+  if (pathname === '/api/site-info' && method === 'GET') {
+    if (bucket) {
+      try {
+        const obj = await bucket.get(SITE_INFO_KEY);
+        if (obj) {
+          const parsed = await obj.json<Partial<typeof DEFAULT_SITE_INFO>>();
+          return json({
+            siteInfo: {
+              name: sanitizeText(parsed.name, DEFAULT_SITE_INFO.name, 60),
+              version: sanitizeText(parsed.version, DEFAULT_SITE_INFO.version, 32),
+              description: sanitizeText(parsed.description, DEFAULT_SITE_INFO.description, 500),
+            },
+            persisted: true,
+          });
+        }
+      } catch {
+        // Fall through to static site-info.json
+      }
+    }
+    if (env.ASSETS) {
+      try {
+        const res = await env.ASSETS.fetch(new URL('/site-info.json', request.url));
+        if (res.ok) {
+          const parsed = (await res.json()) as Partial<typeof DEFAULT_SITE_INFO>;
+          return json({
+            siteInfo: {
+              name: sanitizeText(parsed.name, DEFAULT_SITE_INFO.name, 60),
+              version: sanitizeText(parsed.version, DEFAULT_SITE_INFO.version, 32),
+              description: sanitizeText(parsed.description, DEFAULT_SITE_INFO.description, 500),
+            },
+            persisted: Boolean(bucket),
+          });
+        }
+      } catch {
+        // Fall through to defaults
+      }
+    }
+    return json({ siteInfo: DEFAULT_SITE_INFO, persisted: Boolean(bucket) });
+  }
+
+  // Public release catalog (reads R2 when bound, otherwise static /releases.json)
   if (pathname === '/api/releases' && method === 'GET') {
-    const releases = await readReleases(bucket);
+    const r2Releases = await readReleases(bucket);
+    const releases = r2Releases.length > 0 ? r2Releases : await readStaticReleases(env, request.url);
     return json({
       app: {
         name: 'Voicine',
         builder: 'Go Projects',
-        defaultVersion: '1.1.0',
-        defaultEdition: 'Nandbox',
+        defaultVersion: '13',
+        defaultEdition: '',
       },
       capabilities: {
         storageMode: hasR2 ? 'cloudflare-r2' : 'ephemeral-cloudflare',
@@ -489,36 +627,36 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     });
   }
 
-  // Public APK download (latest or specific :id)
+  // Public APK download (streams directly from R2 or proxies external GitHub Releases without redirecting)
   if ((pathname === '/api/apk/download' || pathname.startsWith('/api/apk/download/')) && method === 'GET') {
-    if (!bucket) {
-      return json({ error: 'R2 bucket APKS_BUCKET is not bound on this Cloudflare Pages project yet.' }, 503);
-    }
     const requestedId = pathname.startsWith('/api/apk/download/')
       ? decodeURIComponent(pathname.slice('/api/apk/download/'.length)).trim()
       : '';
-    const releases = await readReleases(bucket);
+    const r2Releases = await readReleases(bucket);
+    const usingR2 = r2Releases.length > 0 && Boolean(bucket);
+    const releases = usingR2 ? r2Releases : await readStaticReleases(env, request.url);
     const target = requestedId ? releases.find((r) => r.id === requestedId) : releases[0];
     if (!target) {
       return json({ error: 'No APK release has been uploaded yet.' }, 404);
     }
 
+    const downloadName = sanitizeDownloadFilename(target.originalFilename);
+
     if (target.sourceType === 'external' && target.externalUrl) {
-      const safeTargetUrl = validateExternalApkUrl(target.externalUrl);
-      if (!safeTargetUrl) return json({ error: 'Invalid external APK URL.' }, 400);
-      target.downloads += 1;
-      context.waitUntil(writeReleases(bucket, releases));
-      return Response.redirect(safeTargetUrl, 302);
+      if (usingR2 && bucket) {
+        target.downloads += 1;
+        context.waitUntil(writeReleases(bucket, releases));
+      }
+      return streamExternalApk(target.externalUrl, downloadName);
     }
 
-    if (target.sourceType === 'r2' && target.storedFilename && isValidBuildKey(target.storedFilename)) {
+    if (usingR2 && bucket && target.sourceType === 'r2' && target.storedFilename && isValidBuildKey(target.storedFilename)) {
       const object = await bucket.get(target.storedFilename);
       if (!object) return json({ error: 'APK binary could not be found in R2 storage.' }, 404);
 
       target.downloads += 1;
       context.waitUntil(writeReleases(bucket, releases));
 
-      const downloadName = sanitizeDownloadFilename(target.originalFilename);
       return new Response(object.body, {
         status: 200,
         headers: {
@@ -537,6 +675,26 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   // Protected admin routes below
   if (!(await verifyBearerToken(request, env))) {
     return json({ error: 'Admin authentication required.' }, 401);
+  }
+
+  // Protected admin route: edit name, version, description
+  if (pathname === '/api/site-info' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const nextInfo = {
+      name: sanitizeText(body.name, DEFAULT_SITE_INFO.name, 60),
+      version: sanitizeText(body.version, DEFAULT_SITE_INFO.version, 32),
+      description: sanitizeText(body.description, DEFAULT_SITE_INFO.description, 500),
+    };
+    if (bucket) {
+      await bucket.put(SITE_INFO_KEY, JSON.stringify(nextInfo, null, 2), {
+        httpMetadata: {
+          contentType: 'application/json; charset=utf-8',
+          cacheControl: 'no-store',
+        },
+      });
+      return json({ siteInfo: nextInfo, persisted: true });
+    }
+    return json({ siteInfo: nextInfo, persisted: false });
   }
 
   if (!bucket) {
@@ -640,8 +798,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       id: crypto.randomUUID(),
       appName: 'Voicine',
       builder: 'Go Projects',
-      version: sanitizeText(body.version, '1.1.0', 32),
-      edition: sanitizeText(body.edition, 'Nandbox', 40),
+      version: sanitizeText(body.version, '13', 32),
+      edition: sanitizeText(body.edition, '', 40),
       minAndroid: sanitizeText(body.minAndroid, 'Android 7.0+', 32),
       originalFilename: cleanOriginal,
       storedFilename: key,
@@ -650,7 +808,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       sha256: /^[a-f0-9]{64}$/i.test(sha256) ? sha256.toLowerCase() : 'stored-in-r2',
       notes: sanitizeText(
         body.notes,
-        'Voicine Nandbox Edition release by Go Projects featuring black & white WhatsApp-style messaging UI.',
+        'Voicine release by Go Projects featuring black & white WhatsApp-style messaging UI.',
         800,
       ),
       downloads: 0,
@@ -700,8 +858,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       id: crypto.randomUUID(),
       appName: 'Voicine',
       builder: 'Go Projects',
-      version: sanitizeText(body.version, '1.1.0', 32),
-      edition: sanitizeText(body.edition, 'Nandbox', 40),
+      version: sanitizeText(body.version, '13', 32),
+      edition: sanitizeText(body.edition, '', 40),
       minAndroid: sanitizeText(body.minAndroid, 'Android 7.0+', 32),
       originalFilename: cleanFilename,
       storedFilename: '',
@@ -711,7 +869,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       sha256: /^[a-f0-9]{64}$/i.test(sha256Input) ? sha256Input.toLowerCase() : 'external-release-link',
       notes: sanitizeText(
         body.notes,
-        'Voicine Nandbox Edition release by Go Projects featuring black & white WhatsApp-style messaging UI.',
+        'Voicine release by Go Projects featuring black & white WhatsApp-style messaging UI.',
         800,
       ),
       downloads: 0,

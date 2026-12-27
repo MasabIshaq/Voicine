@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Check, Copy, Download, FileArchive, ShieldCheck, Upload } from 'lucide-react';
-import type { ApkRelease } from '../types/release';
+import type { ApkRelease, SiteInfo } from '../types/release';
 import { formatBytes, formatDate } from '../types/release';
 
 interface ReleaseArchiveSectionProps {
+  siteInfo: SiteInfo;
   releases: ApkRelease[];
   latest: ApkRelease | null;
   loading: boolean;
@@ -17,6 +18,7 @@ function isHexSha256(value: string): boolean {
 }
 
 export function ReleaseArchiveSection({
+  siteInfo,
   releases,
   latest,
   loading,
@@ -74,22 +76,17 @@ export function ReleaseArchiveSection({
           <div className="bg-white border border-neutral-200 rounded-2xl p-8 sm:p-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
             <div className="space-y-2 max-w-xl">
               <div className="flex items-center gap-2 text-xs text-neutral-500">
-                <span>Voicine</span>
+                <span>{siteInfo.name}</span>
                 <span aria-hidden="true">·</span>
-                <span>Version 1.1.0</span>
-                <span aria-hidden="true">·</span>
-                <span>Nandbox Edition</span>
+                <span className="font-mono tabular-nums">v{siteInfo.version}</span>
                 <span aria-hidden="true">·</span>
                 <span>Go Projects</span>
               </div>
               <h3 className="font-display text-xl font-bold text-neutral-950">
-                APK Package Pending Upload
+                {siteInfo.name} APK
               </h3>
               <p className="text-sm text-neutral-600 leading-relaxed">
-                No <code className="font-mono text-neutral-950">.apk</code> binary has been published yet.
-                Sign in to the Admin Panel to publish your{' '}
-                <code className="font-mono text-neutral-950">Voicine.apk</code> build for everyone to
-                download free.
+                {siteInfo.description}
               </p>
             </div>
             <button
@@ -109,9 +106,7 @@ export function ReleaseArchiveSection({
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-500">
                     <span className="font-semibold text-neutral-950">Latest Free Release</span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">v{latest.version}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{latest.edition} Edition</span>
+                    <span className="font-mono tabular-nums">v{siteInfo.version}</span>
                     <span aria-hidden="true">·</span>
                     <span>Built by {latest.builder}</span>
                     <span aria-hidden="true">·</span>
@@ -123,7 +118,7 @@ export function ReleaseArchiveSection({
                   </h3>
 
                   <p className="text-sm text-neutral-600 leading-relaxed max-w-2xl">
-                    {latest.notes}
+                    {siteInfo.description}
                   </p>
 
                   <div className="pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-neutral-600">
@@ -197,8 +192,6 @@ export function ReleaseArchiveSection({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-neutral-950">
                           <span className="font-mono tabular-nums">v{rel.version}</span>
-                          <span aria-hidden="true" className="text-neutral-400">·</span>
-                          <span>{rel.edition} Edition</span>
                           <span aria-hidden="true" className="text-neutral-400">·</span>
                           <span className="text-xs font-normal text-neutral-500 truncate">
                             {rel.originalFilename}

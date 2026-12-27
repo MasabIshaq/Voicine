@@ -12,7 +12,7 @@
       "destination": "/api/index"
     },
     {
-      "source": "/((?!assets/|api/|robots\\.txt|favicon\\.ico|favicon-(?:dark-)?[0-9x]+\\.png|apple-touch-icon\\.png|logo(?:-dark)?\\.png|site\\.webmanifest).*)",
+      "source": "/((?!assets/|api/|version\\.json|releases\\.json|site-info\\.json|robots\\.txt|favicon\\.ico|favicon-(?:dark-)?[0-9x]+\\.png|apple-touch-icon\\.png|logo(?:-dark)?\\.png|site\\.webmanifest).*)",
       "destination": "/index.html"
     }
   ]

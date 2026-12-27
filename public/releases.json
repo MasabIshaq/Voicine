@@ -1,0 +1,19 @@
+[
+  {
+    "id": "v13",
+    "appName": "Voicine",
+    "builder": "Go Projects",
+    "version": "13",
+    "edition": "",
+    "minAndroid": "Android 7.0+",
+    "originalFilename": "Voicine_v13.apk",
+    "storedFilename": "",
+    "externalUrl": "https://github.com/MasabIshaq/Voicine/releases/download/v13/Voicine_v13.apk",
+    "sourceType": "external",
+    "sizeBytes": 0,
+    "sha256": "external-release-link",
+    "notes": "Required update. Please install v13 to continue using Voicine.",
+    "downloads": 0,
+    "uploadedAt": "2026-12-27T01:40:24Z"
+  }
+]

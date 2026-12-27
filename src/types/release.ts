@@ -46,6 +46,12 @@ export interface AuthStatusResponse {
   isVercel?: boolean;
 }
 
+export interface SiteInfo {
+  name: string;
+  version: string;
+  description: string;
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB'];

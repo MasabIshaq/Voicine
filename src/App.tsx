@@ -4,11 +4,19 @@ import { Navbar } from './components/Navbar';
 import { ReleaseArchiveSection } from './components/ReleaseArchiveSection';
 import { UploadApkModal } from './components/UploadApkModal';
 import { WhatsAppPreviewPhone } from './components/WhatsAppPreviewPhone';
-import type { ApkRelease, ReleasesResponse, ServerCapabilities } from './types/release';
+import type { ApkRelease, ReleasesResponse, SiteInfo } from './types/release';
 import { formatBytes } from './types/release';
 
 const LOGO_LIGHT_SRC = '/assets/aistudio/IMG_20261212_163525_1d73ea52.jpg';
 const LOGO_DARK_SRC = '/assets/aistudio/IMG_20261212_163534_46743e80.jpg';
+const SITE_INFO_STORAGE_KEY = 'voicine_site_info';
+
+const DEFAULT_SITE_INFO: SiteInfo = {
+  name: 'Voicine',
+  version: '13',
+  description:
+    'Voicine is a free chatting app delivering the familiar WhatsApp layout—Chats, Voice Notes, Status, and Calls—in a crisp black and white Android UI built by Go Projects. Sign up easily with Email and OTP verification, and download the APK free for everyone.',
+};
 
 const CAPABILITIES = [
   {
@@ -45,9 +53,9 @@ const CAPABILITIES = [
   },
   {
     num: '05',
-    title: 'Pure Black & White Modes (Nandbox Edition)',
+    title: 'Pure Black & White Modes',
     description:
-      'Built on the Nandbox edition runtime for fast startup times and minimal battery draw—switch cleanly between paper-white daylight and obsidian OLED dark mode.',
+      'Engineered for fast startup times and minimal battery draw—switch cleanly between paper-white daylight and obsidian OLED dark mode.',
     featured: true,
     dark: false,
   },
@@ -66,7 +74,7 @@ const INSTALL_STEPS = [
     num: '01',
     title: 'Download the Free APK',
     detail:
-      'Tap Download APK Free above to save the Voicine v1.1.0 Nandbox Edition package directly to your Android device.',
+      'Tap Download APK Free above to save the Voicine APK package directly to your Android device.',
   },
   {
     num: '02',
@@ -83,26 +91,105 @@ const INSTALL_STEPS = [
 ];
 
 export default function App() {
+  const [siteInfo, setSiteInfo] = useState<SiteInfo>(DEFAULT_SITE_INFO);
   const [releases, setReleases] = useState<ApkRelease[]>([]);
   const [latest, setLatest] = useState<ApkRelease | null>(null);
-  const [capabilities, setCapabilities] = useState<ServerCapabilities | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [publisherToken, setPublisherToken] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
 
+  const loadSiteInfo = useCallback(async () => {
+    try {
+      const res = await fetch('/api/site-info', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { siteInfo?: Partial<SiteInfo>; persisted?: boolean };
+        const serverInfo = data.siteInfo;
+        if (serverInfo?.name && serverInfo?.version && serverInfo?.description) {
+          if (data.persisted) {
+            try {
+              localStorage.removeItem(SITE_INFO_STORAGE_KEY);
+            } catch {
+              // Ignore storage restrictions
+            }
+            setSiteInfo({
+              name: serverInfo.name,
+              version: serverInfo.version,
+              description: serverInfo.description,
+            });
+            return;
+          }
+          try {
+            const cached = localStorage.getItem(SITE_INFO_STORAGE_KEY);
+            if (cached) {
+              const parsed = JSON.parse(cached) as Partial<SiteInfo>;
+              if (parsed.name && parsed.version && parsed.description) {
+                setSiteInfo({
+                  name: parsed.name,
+                  version: parsed.version,
+                  description: parsed.description,
+                });
+                return;
+              }
+            }
+          } catch {
+            // Fall through to server/default values
+          }
+          setSiteInfo({
+            name: serverInfo.name,
+            version: serverInfo.version,
+            description: serverInfo.description,
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fallback to static site-info.json
+    }
+    try {
+      const res = await fetch('/site-info.json', { cache: 'no-store' });
+      if (res.ok) {
+        const parsed = (await res.json()) as Partial<SiteInfo>;
+        if (parsed.name && parsed.version && parsed.description) {
+          setSiteInfo({
+            name: parsed.name,
+            version: parsed.version,
+            description: parsed.description,
+          });
+        }
+      }
+    } catch {
+      // Keep default site info
+    }
+  }, []);
+
   const loadReleases = useCallback(async () => {
     try {
       setError(null);
       const res = await fetch('/api/releases');
-      if (!res.ok) {
-        throw new Error('Could not load release catalog.');
+      if (res.ok) {
+        const data = (await res.json()) as ReleasesResponse;
+        if (data.releases.length > 0) {
+          setReleases(data.releases);
+          setLatest(data.latest);
+          return;
+        }
       }
-      const data = (await res.json()) as ReleasesResponse;
-      setReleases(data.releases);
-      setLatest(data.latest);
-      setCapabilities(data.capabilities ?? null);
+      const staticRes = await fetch('/releases.json', { cache: 'no-store' });
+      if (staticRes.ok) {
+        const staticList = (await staticRes.json()) as ApkRelease[];
+        if (Array.isArray(staticList) && staticList.length > 0) {
+          const sorted = [...staticList].sort(
+            (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
+          );
+          setReleases(sorted);
+          setLatest(sorted[0] ?? null);
+          return;
+        }
+      }
+      setReleases([]);
+      setLatest(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to fetch APK releases.');
     } finally {
@@ -111,61 +198,51 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    void loadSiteInfo();
     void loadReleases();
-  }, [loadReleases]);
+  }, [loadSiteInfo, loadReleases]);
 
-  function handleUploaded(newRelease: ApkRelease) {
-    setReleases((prev) => [newRelease, ...prev]);
-    setLatest(newRelease);
-  }
+  useEffect(() => {
+    document.title = `${siteInfo.name} — A free chatting app - Go Projects`;
+  }, [siteInfo.name]);
 
-  async function handleDeleteRelease(id: string) {
-    if (!publisherToken) return;
-    const res = await fetch(`/api/releases/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${publisherToken}`,
-      },
-    });
-    if (res.status === 401) {
-      setPublisherToken(null);
-      setUploadModalOpen(true);
-      throw new Error('Admin session expired. Please sign in again.');
+  async function handleSaveSiteInfo(next: SiteInfo): Promise<{ persisted: boolean }> {
+    if (!publisherToken) {
+      throw new Error('Admin session required.');
     }
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(data.error || 'Could not remove release.');
-    }
-    setReleases((prev) => {
-      const next = prev.filter((r) => r.id !== id);
-      setLatest(next[0] ?? null);
-      return next;
-    });
-  }
-
-  async function handlePruneOlder() {
-    if (!publisherToken) return;
-    const res = await fetch('/api/releases/prune-older', {
+    const res = await fetch('/api/site-info', {
       method: 'POST',
       headers: {
+        'Content-Type': 'application/json',
         Authorization: `Bearer ${publisherToken}`,
       },
+      body: JSON.stringify(next),
     });
     if (res.status === 401) {
       setPublisherToken(null);
-      setUploadModalOpen(true);
       throw new Error('Admin session expired. Please sign in again.');
     }
     const data = (await res.json().catch(() => ({}))) as {
-      latest?: ApkRelease | null;
+      siteInfo?: SiteInfo;
+      persisted?: boolean;
       error?: string;
     };
     if (!res.ok) {
-      throw new Error(data.error || 'Could not delete older updates.');
+      throw new Error(data.error || 'Could not save site details.');
     }
-    const nextLatest = data.latest ?? null;
-    setLatest(nextLatest);
-    setReleases(nextLatest ? [nextLatest] : []);
+    const saved = data.siteInfo ?? next;
+    const persisted = Boolean(data.persisted);
+    setSiteInfo(saved);
+    try {
+      if (persisted) {
+        localStorage.removeItem(SITE_INFO_STORAGE_KEY);
+      } else {
+        localStorage.setItem(SITE_INFO_STORAGE_KEY, JSON.stringify(saved));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return { persisted };
   }
 
   function handleDownloadTriggered(id: string) {
@@ -180,6 +257,8 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-950">
       <Navbar
+        siteName={siteInfo.name}
+        siteVersion={siteInfo.version}
         latestRelease={latest}
         onOpenUpload={() => setUploadModalOpen(true)}
       />
@@ -210,10 +289,8 @@ export default function App() {
                       <span>Go Projects</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums">
-                        v{latest?.version ?? '1.1.0'}
+                        v{siteInfo.version}
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{latest?.edition ?? 'Nandbox'} Edition</span>
                     </div>
                     <p className="text-sm font-medium text-neutral-900">
                       &ldquo;Your Talk, Our Task&rdquo;
@@ -222,14 +299,11 @@ export default function App() {
                 </div>
 
                 <h1 className="font-display text-[clamp(2.25rem,4.2vw,3.75rem)] font-bold tracking-tight leading-[1.08] text-neutral-950 text-balance">
-                  Voicine — messaging stripped to pure black and white.
+                  {siteInfo.name} — messaging stripped to pure black and white.
                 </h1>
 
                 <p className="text-base sm:text-lg text-neutral-600 leading-relaxed max-w-xl">
-                  Voicine is a free chatting app delivering the familiar WhatsApp layout—Chats,
-                  Voice Notes, Status, and Calls—in a crisp black and white Android UI built by
-                  Go Projects. Sign up easily with Email and OTP verification, and download the APK
-                  free for everyone.
+                  {siteInfo.description}
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -241,18 +315,17 @@ export default function App() {
                     >
                       <Download className="w-4 h-4" />
                       {latest.sizeBytes > 0
-                        ? `Download APK v${latest.version} Free (${formatBytes(latest.sizeBytes)})`
-                        : `Download APK v${latest.version} Free`}
+                        ? `Download APK v${siteInfo.version} Free (${formatBytes(latest.sizeBytes)})`
+                        : `Download APK v${siteInfo.version} Free`}
                     </a>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setUploadModalOpen(true)}
-                      className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap cursor-pointer"
+                    <a
+                      href="#releases"
+                      className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap"
                     >
-                      <Upload className="w-4 h-4" />
-                      Add Voicine APK
-                    </button>
+                      <Download className="w-4 h-4" />
+                      Get {siteInfo.name} APK
+                    </a>
                   )}
 
                   <button
@@ -277,13 +350,13 @@ export default function App() {
               <div className="py-5 px-4 sm:px-6">
                 <div className="text-xs text-neutral-500">Application</div>
                 <div className="mt-1 font-display text-lg font-bold text-neutral-950">
-                  Voicine · Free Chat
+                  {siteInfo.name} · Free Chat
                 </div>
               </div>
               <div className="py-5 px-4 sm:px-6">
-                <div className="text-xs text-neutral-500">Release &amp; Edition</div>
+                <div className="text-xs text-neutral-500">Latest Version</div>
                 <div className="mt-1 font-mono tabular-nums text-lg font-semibold text-neutral-950">
-                  v{latest?.version ?? '1.1.0'} · {latest?.edition ?? 'Nandbox'}
+                  v{siteInfo.version}
                 </div>
               </div>
               <div className="py-5 px-4 sm:px-6">
@@ -361,6 +434,7 @@ export default function App() {
 
         {/* Public Free APK Distribution & Release Hub */}
         <ReleaseArchiveSection
+          siteInfo={siteInfo}
           releases={releases}
           latest={latest}
           loading={loading}
@@ -421,11 +495,10 @@ export default function App() {
             )}
             <div>
               <div className="font-display text-sm font-bold text-neutral-950">
-                Voicine · Go Projects
+                {siteInfo.name} · Go Projects
               </div>
               <div className="text-xs text-neutral-500">
-                Version {latest?.version ?? '1.1.0'} · {latest?.edition ?? 'Nandbox'} Edition ·
-                &ldquo;Your Talk, Our Task&rdquo;
+                Version {siteInfo.version} · &ldquo;Your Talk, Our Task&rdquo;
               </div>
             </div>
           </div>
@@ -463,14 +536,10 @@ export default function App() {
       <UploadApkModal
         isOpen={uploadModalOpen}
         token={publisherToken}
-        capabilities={capabilities}
-        releases={releases}
-        latest={latest}
+        siteInfo={siteInfo}
         onAuthenticated={setPublisherToken}
         onClose={() => setUploadModalOpen(false)}
-        onUploaded={handleUploaded}
-        onDeleteRelease={handleDeleteRelease}
-        onPruneOlder={handlePruneOlder}
+        onSaveSiteInfo={handleSaveSiteInfo}
       />
     </div>
   );

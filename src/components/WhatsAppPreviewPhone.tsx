@@ -61,7 +61,7 @@ const INITIAL_CHATS: ChatThread[] = [
     id: 'go-projects',
     name: 'Go Projects Official',
     initials: 'GP',
-    subtitle: 'Voicine v1.1.0 Nandbox APK is live.',
+    subtitle: 'Voicine v13 APK is live.',
     time: '09:42',
     unread: 2,
     isOfficial: true,
@@ -69,7 +69,7 @@ const INITIAL_CHATS: ChatThread[] = [
       {
         id: 'm1',
         sender: 'them',
-        text: 'Welcome to Voicine v1.1.0 — Nandbox Edition.',
+        text: 'Welcome to Voicine v13 by Go Projects.',
         time: '09:40',
       },
       {
@@ -121,10 +121,10 @@ const INITIAL_CHATS: ChatThread[] = [
     ],
   },
   {
-    id: 'nandbox-guild',
-    name: 'Nandbox Build Testers',
-    initials: 'NB',
-    subtitle: 'Tariq: Checksums verified for 1.1.0',
+    id: 'voicine-testers',
+    name: 'Voicine Build Testers',
+    initials: 'VB',
+    subtitle: 'Tariq: Checksums verified for v13',
     time: 'Yesterday',
     unread: 0,
     messages: [
@@ -166,7 +166,7 @@ const STATUS_UPDATES: StatusUpdate[] = [
     name: 'Voicine Channel',
     initials: 'VC',
     time: 'Today, 09:30',
-    caption: 'Version 1.1.0 Nandbox Edition — "Your Talk, Our Task". Pure monochrome messaging.',
+    caption: 'Voicine v13 — "Your Talk, Our Task". Pure monochrome messaging.',
     isOfficial: true,
   },
   {
@@ -181,7 +181,7 @@ const STATUS_UPDATES: StatusUpdate[] = [
     name: 'Tariq Malik',
     initials: 'TM',
     time: 'Yesterday, 21:10',
-    caption: 'Testing voice notes on Nandbox Edition.',
+    caption: 'Testing voice notes on Voicine v13.',
   },
 ];
 
@@ -374,7 +374,7 @@ export function WhatsAppPreviewPhone() {
                 {activeStatus.caption}
               </p>
               <div className="text-center text-[11px] text-neutral-400">
-                Voicine · v1.1.0 Nandbox
+                Voicine · v13
               </div>
             </div>
           )}
@@ -401,7 +401,7 @@ export function WhatsAppPreviewPhone() {
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-semibold truncate">{activeChat.name}</div>
-                    <div className="text-[11px] text-neutral-300 truncate">Nandbox encrypted</div>
+                    <div className="text-[11px] text-neutral-300 truncate">Private &amp; encrypted</div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">

@@ -1,3 +1,16 @@
+/version.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: no-cache
+  Access-Control-Allow-Origin: *
+
+/releases.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: no-cache
+
+/site-info.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: no-cache
+
 /robots.txt
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300

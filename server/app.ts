@@ -500,8 +500,8 @@ export function createExpressApp() {
       app: {
         name: 'Voicine',
         builder: 'Go Projects',
-        defaultVersion: '1.1.0',
-        defaultEdition: 'Nandbox',
+        defaultVersion: '13',
+        defaultEdition: '',
       },
       capabilities: {
         storageMode: getStorageMode(),
@@ -514,6 +514,53 @@ export function createExpressApp() {
       latest: releases[0] ?? null,
       releases,
     });
+  });
+
+  const SITE_INFO_PATH = path.join(DATA_DIR, 'site.json');
+  const DEFAULT_SITE_INFO = {
+    name: 'Voicine',
+    version: '13',
+    description:
+      'Voicine is a free chatting app delivering the familiar WhatsApp layout—Chats, Voice Notes, Status, and Calls—in a crisp black and white Android UI built by Go Projects. Sign up easily with Email and OTP verification, and download the APK free for everyone.',
+  };
+
+  app.get('/api/site-info', (_req, res) => {
+    try {
+      if (fs.existsSync(SITE_INFO_PATH)) {
+        const parsed = JSON.parse(fs.readFileSync(SITE_INFO_PATH, 'utf8')) as Partial<typeof DEFAULT_SITE_INFO>;
+        res.json({
+          siteInfo: {
+            name: sanitizeText(parsed.name, DEFAULT_SITE_INFO.name, 60),
+            version: sanitizeText(parsed.version, DEFAULT_SITE_INFO.version, 32),
+            description: sanitizeText(parsed.description, DEFAULT_SITE_INFO.description, 500),
+          },
+          persisted: !IS_VERCEL,
+        });
+        return;
+      }
+    } catch {
+      // Fall through to defaults
+    }
+    res.json({ siteInfo: DEFAULT_SITE_INFO, persisted: !IS_VERCEL });
+  });
+
+  app.post('/api/site-info', requirePublisher, (req, res) => {
+    const nextInfo = {
+      name: sanitizeText(req.body?.name, DEFAULT_SITE_INFO.name, 60),
+      version: sanitizeText(req.body?.version, DEFAULT_SITE_INFO.version, 32),
+      description: sanitizeText(req.body?.description, DEFAULT_SITE_INFO.description, 500),
+    };
+    if (!IS_VERCEL) {
+      try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.writeFileSync(SITE_INFO_PATH, JSON.stringify(nextInfo, null, 2), 'utf8');
+        res.json({ siteInfo: nextInfo, persisted: true });
+        return;
+      } catch {
+        // Return non-persisted response if disk write fails
+      }
+    }
+    res.json({ siteInfo: nextInfo, persisted: false });
   });
 
   // 1) Parallel Chunked Upload — Init
@@ -610,12 +657,12 @@ export function createExpressApp() {
         return;
       }
 
-      const version = sanitizeText(req.body?.version, '1.1.0', 32);
-      const edition = sanitizeText(req.body?.edition, 'Nandbox', 40);
+      const version = sanitizeText(req.body?.version, '13', 32);
+      const edition = sanitizeText(req.body?.edition, '', 40);
       const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
       const notes = sanitizeText(
         req.body?.notes,
-        'Black and white WhatsApp-style messaging UI build for Voicine (Nandbox Edition) by Go Projects.',
+        'Black and white WhatsApp-style messaging UI build for Voicine by Go Projects.',
         800,
       );
 
@@ -768,12 +815,12 @@ export function createExpressApp() {
 
     try {
       const blobMeta = await head(blobUrl, { ...blobAuthOptions(req) });
-      const version = sanitizeText(req.body?.version, '1.1.0', 32);
-      const edition = sanitizeText(req.body?.edition, 'Nandbox', 40);
+      const version = sanitizeText(req.body?.version, '13', 32);
+      const edition = sanitizeText(req.body?.edition, '', 40);
       const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
       const notes = sanitizeText(
         req.body?.notes,
-        'Black and white WhatsApp-style messaging UI build for Voicine (Nandbox Edition) by Go Projects.',
+        'Black and white WhatsApp-style messaging UI build for Voicine by Go Projects.',
         800,
       );
 
@@ -817,12 +864,12 @@ export function createExpressApp() {
       return;
     }
 
-    const version = sanitizeText(req.body?.version, '1.1.0', 32);
-    const edition = sanitizeText(req.body?.edition, 'Nandbox', 40);
+    const version = sanitizeText(req.body?.version, '13', 32);
+    const edition = sanitizeText(req.body?.edition, '', 40);
     const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
     const notes = sanitizeText(
       req.body?.notes,
-      'Black and white WhatsApp-style messaging UI build for Voicine (Nandbox Edition) by Go Projects.',
+      'Black and white WhatsApp-style messaging UI build for Voicine by Go Projects.',
       800,
     );
 
@@ -885,12 +932,12 @@ export function createExpressApp() {
           return;
         }
 
-        const version = sanitizeText(req.body?.version, '1.1.0', 32);
-        const edition = sanitizeText(req.body?.edition, 'Nandbox', 40);
+        const version = sanitizeText(req.body?.version, '13', 32);
+        const edition = sanitizeText(req.body?.edition, '', 40);
         const minAndroid = sanitizeText(req.body?.minAndroid, 'Android 7.0+', 32);
         const notes = sanitizeText(
           req.body?.notes,
-          'Black and white WhatsApp-style messaging UI build for Voicine (Nandbox Edition) by Go Projects.',
+          'Black and white WhatsApp-style messaging UI build for Voicine by Go Projects.',
           800,
         );
 
