@@ -127,6 +127,7 @@ export default function App() {
   const [siteInfo, setSiteInfo] = useState<SiteInfo>(DEFAULT_SITE_INFO);
   const [releases, setReleases] = useState<ApkRelease[]>(DEFAULT_RELEASES);
   const [latest, setLatest] = useState<ApkRelease | null>(DEFAULT_RELEASES[0] ?? null);
+  const [totalDownloads, setTotalDownloads] = useState<number>(0);
   const [downloadApiAvailable, setDownloadApiAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -233,10 +234,19 @@ export default function App() {
       }
       if (apiData.releases.length > 0) {
         const list = persistentStore ? apiData.releases : applyReleaseOverrides(apiData.releases);
+        const listSum = list.reduce((acc, r) => acc + (r.downloads || 0), 0);
         setReleases(list);
         setLatest(list[0] ?? null);
+        setTotalDownloads(
+          typeof apiData.totalDownloads === 'number' && Number.isFinite(apiData.totalDownloads)
+            ? Math.max(apiData.totalDownloads, listSum)
+            : listSum,
+        );
         setLoading(false);
         return;
+      }
+      if (typeof apiData.totalDownloads === 'number' && Number.isFinite(apiData.totalDownloads)) {
+        setTotalDownloads(apiData.totalDownloads);
       }
     } else {
       setDownloadApiAvailable(false);
@@ -251,6 +261,7 @@ export default function App() {
       );
       setReleases(sorted);
       setLatest(sorted[0] ?? null);
+      setTotalDownloads(sorted.reduce((acc, r) => acc + (r.downloads || 0), 0));
       setLoading(false);
       return;
     }
@@ -258,6 +269,7 @@ export default function App() {
     const fallback = applyReleaseOverrides(DEFAULT_RELEASES);
     setReleases(fallback);
     setLatest(fallback[0] ?? null);
+    setTotalDownloads(fallback.reduce((acc, r) => acc + (r.downloads || 0), 0));
     setLoading(false);
   }, [applyReleaseOverrides]);
 
@@ -368,13 +380,11 @@ export default function App() {
     return { persisted, releases: nextList };
   }
 
-  function handleDownloadTriggered(id: string) {
+  function handleDownloadTriggered(_id: string) {
+    if (!downloadApiAvailable) return;
     setTimeout(() => {
-      setReleases((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, downloads: r.downloads + 1 } : r)),
-      );
-      setLatest((prev) => (prev && prev.id === id ? { ...prev, downloads: prev.downloads + 1 } : prev));
-    }, 600);
+      void loadReleases();
+    }, 1500);
   }
 
   function getDownloadHref(release: ApkRelease | null, isLatestItem = false): string {
@@ -571,6 +581,7 @@ export default function App() {
           siteInfo={siteInfo}
           releases={releases}
           latest={latest}
+          totalDownloads={totalDownloads}
           loading={loading}
           error={error}
           getDownloadHref={getDownloadHref}

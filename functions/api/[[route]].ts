@@ -98,8 +98,14 @@ interface AdminRecord {
 }
 
 const RELEASES_KEY = 'meta/releases.json';
+const DOWNLOADS_KEY = 'meta/downloads.json';
 const ADMIN_KEY = 'meta/admin.json';
 const SITE_INFO_KEY = 'meta/site.json';
+
+interface DownloadTotals {
+  total: number;
+  byReleaseId: Record<string, number>;
+}
 const DEFAULT_SITE_INFO = {
   name: 'Voicine',
   version: '13',
@@ -280,6 +286,141 @@ function parseValidIsoDate(raw: unknown): string | null {
   return parsed.toISOString();
 }
 
+async function readDownloadTotals(bucket?: R2BucketBinding, kv?: KVNamespaceLike): Promise<DownloadTotals> {
+  let raw: unknown = null;
+  try {
+    if (kv) {
+      raw = await kv.get(DOWNLOADS_KEY, 'json');
+    } else if (bucket) {
+      const obj = await bucket.get(DOWNLOADS_KEY);
+      if (obj) raw = await obj.json();
+    }
+  } catch {
+    raw = null;
+  }
+  const byReleaseId: Record<string, number> = {};
+  let total = 0;
+  if (raw && typeof raw === 'object') {
+    const rec = raw as { total?: unknown; byReleaseId?: unknown };
+    if (typeof rec.total === 'number' && Number.isFinite(rec.total) && rec.total >= 0) {
+      total = Math.floor(rec.total);
+    }
+    if (rec.byReleaseId && typeof rec.byReleaseId === 'object') {
+      for (const [key, val] of Object.entries(rec.byReleaseId as Record<string, unknown>)) {
+        if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+          byReleaseId[key] = Math.floor(val);
+        }
+      }
+    }
+  }
+  return { total, byReleaseId };
+}
+
+async function recordRealDownload(
+  releaseId: string,
+  bucket?: R2BucketBinding,
+  kv?: KVNamespaceLike,
+): Promise<DownloadTotals> {
+  const current = await readDownloadTotals(bucket, kv);
+  current.byReleaseId[releaseId] = (current.byReleaseId[releaseId] ?? 0) + 1;
+  current.total += 1;
+  const serialized = JSON.stringify(current, null, 2);
+  try {
+    if (kv) {
+      await kv.put(DOWNLOADS_KEY, serialized);
+    } else if (bucket) {
+      await bucket.put(DOWNLOADS_KEY, serialized, {
+        httpMetadata: {
+          contentType: 'application/json; charset=utf-8',
+          cacheControl: 'no-store',
+        },
+      });
+    }
+  } catch {
+    // Non-fatal: still serve download
+  }
+  return current;
+}
+
+async function fetchGitHubReleaseCounts(releases: ApkRelease[]): Promise<{
+  byUrl: Map<string, number>;
+  byFilename: Map<string, number>;
+}> {
+  const byUrl = new Map<string, number>();
+  const byFilename = new Map<string, number>();
+  const repos = new Set<string>();
+  for (const rel of releases) {
+    if (!rel.externalUrl) continue;
+    try {
+      const parsed = new URL(rel.externalUrl);
+      if (parsed.hostname.toLowerCase() !== 'github.com') continue;
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parts.length >= 4 && parts[2] === 'releases') {
+        const owner = parts[0];
+        const repo = parts[1];
+        if (/^[a-zA-Z0-9._-]+$/.test(owner) && /^[a-zA-Z0-9._-]+$/.test(repo)) {
+          repos.add(`${owner}/${repo}`);
+        }
+      }
+    } catch {
+      // Skip malformed URLs
+    }
+  }
+
+  for (const slug of repos) {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${slug}/releases?per_page=30`, {
+        headers: {
+          'User-Agent': 'Voicine-Site/1.0',
+          Accept: 'application/vnd.github+json',
+        },
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as unknown;
+      if (!Array.isArray(data)) continue;
+      for (const ghRelease of data) {
+        const assets = (ghRelease as { assets?: unknown }).assets;
+        if (!Array.isArray(assets)) continue;
+        for (const asset of assets) {
+          const a = asset as { browser_download_url?: unknown; name?: unknown; download_count?: unknown };
+          if (typeof a.download_count !== 'number' || !Number.isFinite(a.download_count)) continue;
+          const count = Math.max(0, Math.floor(a.download_count));
+          if (typeof a.browser_download_url === 'string') {
+            byUrl.set(a.browser_download_url, Math.max(byUrl.get(a.browser_download_url) ?? 0, count));
+          }
+          if (typeof a.name === 'string') {
+            const key = a.name.toLowerCase();
+            byFilename.set(key, Math.max(byFilename.get(key) ?? 0, count));
+          }
+        }
+      }
+    } catch {
+      // Skip if repo is private or GitHub API is rate-limited
+    }
+  }
+
+  return { byUrl, byFilename };
+}
+
+function mergeReleaseDownloads(
+  releases: ApkRelease[],
+  totals: DownloadTotals,
+  ghCounts: { byUrl: Map<string, number>; byFilename: Map<string, number> },
+): { releases: ApkRelease[]; totalDownloads: number } {
+  const merged = releases.map((rel) => {
+    const persisted = totals.byReleaseId[rel.id] ?? 0;
+    const ghByUrl = rel.externalUrl ? (ghCounts.byUrl.get(rel.externalUrl) ?? 0) : 0;
+    const ghByName = ghCounts.byFilename.get(rel.originalFilename.toLowerCase()) ?? 0;
+    const realCount = Math.max(rel.downloads || 0, persisted, ghByUrl, ghByName);
+    return { ...rel, downloads: realCount };
+  });
+
+  const historicalSum = Object.values(totals.byReleaseId).reduce((acc, n) => acc + n, 0);
+  const currentSum = merged.reduce((acc, r) => acc + (r.downloads || 0), 0);
+  const totalDownloads = Math.max(totals.total, historicalSum, currentSum);
+  return { releases: merged, totalDownloads };
+}
+
 async function readReleases(bucket?: R2BucketBinding, kv?: KVNamespaceLike): Promise<ApkRelease[]> {
   if (kv) {
     try {
@@ -341,11 +482,17 @@ async function readStaticReleases(env: Env, requestUrl: string): Promise<ApkRele
   }
 }
 
-async function streamExternalApk(rawUrl: string, downloadName: string): Promise<Response> {
+async function streamExternalApk(
+  rawUrl: string,
+  downloadName: string,
+  options?: { method?: string; onSuccess?: () => void },
+): Promise<Response> {
   let currentUrl = validateExternalApkUrl(rawUrl);
   if (!currentUrl) {
     return json({ error: 'Invalid external APK URL.' }, 400);
   }
+
+  const isHead = options?.method === 'HEAD';
 
   for (let hop = 0; hop < 5; hop += 1) {
     const upstream = await fetch(currentUrl, {
@@ -369,7 +516,19 @@ async function streamExternalApk(rawUrl: string, downloadName: string): Promise<
     }
 
     if (!upstream.ok || !upstream.body) {
-      return json({ error: `Could not fetch APK from release host (HTTP ${upstream.status}).` }, 502);
+      return json(
+        {
+          error:
+            upstream.status === 404
+              ? 'Release file not found or GitHub repo is private (HTTP 404). Make the GitHub release repo public or use a public release URL.'
+              : `Could not fetch APK from release host (HTTP ${upstream.status}).`,
+        },
+        502,
+      );
+    }
+
+    if (!isHead) {
+      options?.onSuccess?.();
     }
 
     const headers = new Headers({
@@ -380,6 +539,15 @@ async function streamExternalApk(rawUrl: string, downloadName: string): Promise<
     });
     const contentLength = upstream.headers.get('content-length');
     if (contentLength) headers.set('Content-Length', contentLength);
+
+    if (isHead) {
+      try {
+        await upstream.body.cancel();
+      } catch {
+        // Ignore cancel errors
+      }
+      return new Response(null, { status: 200, headers });
+    }
 
     return new Response(upstream.body, { status: 200, headers });
   }
@@ -667,7 +835,12 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   // Public release catalog (reads KV/R2 when bound, otherwise static /releases.json)
   if (pathname === '/api/releases' && method === 'GET') {
     const storedReleases = await readReleases(bucket, kv);
-    const releases = storedReleases.length > 0 ? storedReleases : await readStaticReleases(env, request.url);
+    const rawReleases = storedReleases.length > 0 ? storedReleases : await readStaticReleases(env, request.url);
+    const [totals, ghCounts] = await Promise.all([
+      readDownloadTotals(bucket, kv),
+      fetchGitHubReleaseCounts(rawReleases),
+    ]);
+    const { releases, totalDownloads } = mergeReleaseDownloads(rawReleases, totals, ghCounts);
     return json({
       app: {
         name: 'Voicine',
@@ -688,11 +861,25 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       },
       latest: releases[0] ?? null,
       releases,
+      totalDownloads,
     });
   }
 
+  // Public lightweight download beacon (strictly +1 for known release IDs)
+  if (pathname.startsWith('/api/apk/track/') && method === 'POST') {
+    const targetId = decodeURIComponent(pathname.slice('/api/apk/track/'.length)).trim();
+    if (!targetId) return json({ error: 'Invalid release ID.' }, 400);
+    const storedReleases = await readReleases(bucket, kv);
+    const releases = storedReleases.length > 0 ? storedReleases : await readStaticReleases(env, request.url);
+    if (!releases.some((r) => r.id === targetId)) {
+      return json({ error: 'Release not found.' }, 404);
+    }
+    const totals = await recordRealDownload(targetId, bucket, kv);
+    return json({ ok: true, downloads: totals.byReleaseId[targetId] ?? 0, totalDownloads: totals.total });
+  }
+
   // Public APK download (streams directly from R2 or proxies external GitHub Releases without redirecting)
-  if ((pathname === '/api/apk/download' || pathname.startsWith('/api/apk/download/')) && method === 'GET') {
+  if ((pathname === '/api/apk/download' || pathname.startsWith('/api/apk/download/')) && (method === 'GET' || method === 'HEAD')) {
     const requestedId = pathname.startsWith('/api/apk/download/')
       ? decodeURIComponent(pathname.slice('/api/apk/download/'.length)).trim()
       : '';
@@ -707,18 +894,24 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     const downloadName = sanitizeDownloadFilename(target.originalFilename);
 
     if (target.sourceType === 'external' && target.externalUrl) {
-      if (usingStored && hasMetaStore) {
-        target.downloads += 1;
-        context.waitUntil(writeReleases(releases, bucket, kv));
-      }
-      return streamExternalApk(target.externalUrl, downloadName);
+      return streamExternalApk(target.externalUrl, downloadName, {
+        method,
+        onSuccess: () => {
+          context.waitUntil(recordRealDownload(target.id, bucket, kv));
+          if (usingStored && hasMetaStore) {
+            target.downloads = (target.downloads || 0) + 1;
+            context.waitUntil(writeReleases(releases, bucket, kv));
+          }
+        },
+      });
     }
 
     if (usingStored && bucket && target.sourceType === 'r2' && target.storedFilename && isValidBuildKey(target.storedFilename)) {
       const object = await bucket.get(target.storedFilename);
       if (!object) return json({ error: 'APK binary could not be found in R2 storage.' }, 404);
 
-      target.downloads += 1;
+      context.waitUntil(recordRealDownload(target.id, bucket, kv));
+      target.downloads = (target.downloads || 0) + 1;
       context.waitUntil(writeReleases(releases, bucket, kv));
 
       return new Response(object.body, {
@@ -785,12 +978,16 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       return json({ error: 'Please provide a valid published date and time.' }, 400);
     }
 
+    const totals = await readDownloadTotals(bucket, kv);
+    const preservedDownloads = Math.max(existing.downloads || 0, totals.byReleaseId[existing.id] ?? 0);
+
     const updated: ApkRelease = {
       ...existing,
       appName: sanitizeText(body.appName, existing.appName, 80),
       version: sanitizeText(body.version, existing.version, 32),
       notes: sanitizeText(body.notes, existing.notes, 800),
       uploadedAt: nextUploadedAt,
+      downloads: preservedDownloads,
     };
 
     const nextList = sortReleasesNewest(

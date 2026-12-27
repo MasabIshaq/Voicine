@@ -97,6 +97,7 @@ const DATA_DIR = path.resolve(STORAGE_BASE, 'data');
 const UPLOADS_DIR = path.resolve(STORAGE_BASE, 'uploads');
 const CHUNKS_DIR = path.resolve(STORAGE_BASE, 'chunks');
 const RELEASES_FILE = path.join(DATA_DIR, 'releases.json');
+const DOWNLOADS_FILE = path.join(DATA_DIR, 'downloads.json');
 const AUTH_FILE = path.join(DATA_DIR, 'publisher.json');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -308,12 +309,22 @@ async function readReleases(reqOrHeaders?: Request | IncomingHttpHeaders): Promi
   }
 
   try {
-    if (!fs.existsSync(RELEASES_FILE)) {
-      return [];
+    if (fs.existsSync(RELEASES_FILE)) {
+      const raw = fs.readFileSync(RELEASES_FILE, 'utf8');
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as ApkRelease[];
+      }
     }
-    const raw = fs.readFileSync(RELEASES_FILE, 'utf8');
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ApkRelease[]) : [];
+    const staticReleasesPath = path.resolve(ROOT_DIR, 'public', 'releases.json');
+    if (fs.existsSync(staticReleasesPath)) {
+      const staticRaw = fs.readFileSync(staticReleasesPath, 'utf8');
+      const staticParsed: unknown = JSON.parse(staticRaw);
+      if (Array.isArray(staticParsed)) {
+        return staticParsed as ApkRelease[];
+      }
+    }
+    return [];
   } catch {
     return [];
   }
@@ -483,9 +494,55 @@ export function createExpressApp() {
     res.json({ valid: true });
   });
 
+  interface DownloadTotals {
+    total: number;
+    byReleaseId: Record<string, number>;
+  }
+
+  function readLocalDownloadTotals(): DownloadTotals {
+    try {
+      if (!fs.existsSync(DOWNLOADS_FILE)) return { total: 0, byReleaseId: {} };
+      const raw = JSON.parse(fs.readFileSync(DOWNLOADS_FILE, 'utf8')) as {
+        total?: unknown;
+        byReleaseId?: unknown;
+      };
+      const byReleaseId: Record<string, number> = {};
+      if (raw?.byReleaseId && typeof raw.byReleaseId === 'object') {
+        for (const [k, v] of Object.entries(raw.byReleaseId as Record<string, unknown>)) {
+          if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+            byReleaseId[k] = Math.floor(v);
+          }
+        }
+      }
+      const total =
+        typeof raw?.total === 'number' && Number.isFinite(raw.total) && raw.total >= 0
+          ? Math.floor(raw.total)
+          : 0;
+      return { total, byReleaseId };
+    } catch {
+      return { total: 0, byReleaseId: {} };
+    }
+  }
+
+  function recordLocalRealDownload(releaseId: string): DownloadTotals {
+    const current = readLocalDownloadTotals();
+    current.byReleaseId[releaseId] = (current.byReleaseId[releaseId] ?? 0) + 1;
+    current.total += 1;
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const tmp = `${DOWNLOADS_FILE}.${crypto.randomUUID()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(current, null, 2), 'utf8');
+      fs.renameSync(tmp, DOWNLOADS_FILE);
+    } catch {
+      // Non-fatal
+    }
+    return current;
+  }
+
   // Public release catalog + hosting capability info
   app.get('/api/releases', async (req, res) => {
     const all = await readReleases(req);
+    const totals = readLocalDownloadTotals();
     const releases = all
       .filter((rel) => {
         if (rel.sourceType === 'blob' || rel.sourceType === 'external') {
@@ -494,7 +551,15 @@ export function createExpressApp() {
         const target = resolveUploadPath(rel.storedFilename);
         return target !== null && fs.existsSync(target);
       })
+      .map((rel) => ({
+        ...rel,
+        downloads: Math.max(rel.downloads || 0, totals.byReleaseId[rel.id] ?? 0),
+      }))
       .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+
+    const historicalSum = Object.values(totals.byReleaseId).reduce((acc, n) => acc + n, 0);
+    const currentSum = releases.reduce((acc, r) => acc + (r.downloads || 0), 0);
+    const totalDownloads = Math.max(totals.total, historicalSum, currentSum);
 
     res.json({
       app: {
@@ -513,7 +578,23 @@ export function createExpressApp() {
       },
       latest: releases[0] ?? null,
       releases,
+      totalDownloads,
     });
+  });
+
+  app.post('/api/apk/track/:id', async (req, res) => {
+    const targetId = String(req.params.id || '').trim();
+    if (!targetId) {
+      res.status(400).json({ error: 'Invalid release ID.' });
+      return;
+    }
+    const releases = await readReleases(req);
+    if (!releases.some((r) => r.id === targetId)) {
+      res.status(404).json({ error: 'Release not found.' });
+      return;
+    }
+    const totals = recordLocalRealDownload(targetId);
+    res.json({ ok: true, downloads: totals.byReleaseId[targetId] ?? 0, totalDownloads: totals.total });
   });
 
   const SITE_INFO_PATH = path.join(DATA_DIR, 'site.json');
@@ -1042,12 +1123,14 @@ export function createExpressApp() {
       return trimmed.length > 0 ? trimmed : fallback;
     };
 
+    const totals = readLocalDownloadTotals();
     const updated: ApkRelease = {
       ...existing,
       appName: sanitizeField(body.appName, existing.appName, 80),
       version: sanitizeField(body.version, existing.version, 32),
       notes: sanitizeField(body.notes, existing.notes, 800),
       uploadedAt: nextUploadedAt,
+      downloads: Math.max(existing.downloads || 0, totals.byReleaseId[existing.id] ?? 0),
     };
 
     const nextList = releases
@@ -1108,7 +1191,8 @@ export function createExpressApp() {
         res.status(400).json({ error: 'Invalid external APK URL.' });
         return;
       }
-      target.downloads += 1;
+      target.downloads = (target.downloads || 0) + 1;
+      recordLocalRealDownload(target.id);
       await writeReleases(releases, req);
       res.redirect(302, safeTargetUrl);
       return;
@@ -1120,7 +1204,8 @@ export function createExpressApp() {
       return;
     }
 
-    target.downloads += 1;
+    target.downloads = (target.downloads || 0) + 1;
+    recordLocalRealDownload(target.id);
     await writeReleases(releases, req);
 
     const downloadName = sanitizeDownloadFilename(target.originalFilename);

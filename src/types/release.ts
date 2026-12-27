@@ -44,6 +44,7 @@ export interface ReleasesResponse {
   capabilities?: ServerCapabilities;
   latest: ApkRelease | null;
   releases: ApkRelease[];
+  totalDownloads?: number;
 }
 
 export interface AuthStatusResponse {

@@ -7,6 +7,7 @@ interface ReleaseArchiveSectionProps {
   siteInfo: SiteInfo;
   releases: ApkRelease[];
   latest: ApkRelease | null;
+  totalDownloads?: number;
   loading: boolean;
   error: string | null;
   getDownloadHref?: (release: ApkRelease, isLatestItem?: boolean) => string;
@@ -22,6 +23,7 @@ export function ReleaseArchiveSection({
   siteInfo,
   releases,
   latest,
+  totalDownloads,
   loading,
   error,
   getDownloadHref,
@@ -50,6 +52,14 @@ export function ReleaseArchiveSection({
           <div>
             <p className="text-xs font-medium text-neutral-500 mb-2">
               Open Android Distribution · Latest Release Always Active
+              {typeof totalDownloads === 'number' && (
+                <>
+                  {' · '}
+                  <span className="font-mono tabular-nums text-neutral-700">
+                    {totalDownloads.toLocaleString()} total downloads
+                  </span>
+                </>
+              )}
             </p>
             <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-neutral-950">
               Get {siteInfo.name} APK

@@ -45,12 +45,21 @@ export default {
       });
     }
 
-    if (pathname === '/Voicine_v13.apk' && request.method.toUpperCase() === 'GET') {
-      return handleV13Apk({ request, env });
+    const method = request.method.toUpperCase();
+    if (pathname === '/Voicine_v13.apk' && (method === 'GET' || method === 'HEAD')) {
+      return handleV13Apk({
+        request,
+        env,
+        waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise),
+      });
     }
 
-    if (pathname === '/Voicine_v12.apk' && request.method.toUpperCase() === 'GET') {
-      return handleV12Apk({ request, env });
+    if (pathname === '/Voicine_v12.apk' && (method === 'GET' || method === 'HEAD')) {
+      return handleV12Apk({
+        request,
+        env,
+        waitUntil: (promise: Promise<unknown>) => ctx.waitUntil(promise),
+      });
     }
 
     if (env.ASSETS) {
