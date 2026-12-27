@@ -18,6 +18,38 @@ const DEFAULT_SITE_INFO: SiteInfo = {
     'Voicine is a free chatting app delivering the familiar WhatsApp layout—Chats, Voice Notes, Status, and Calls—in a crisp black and white Android UI built by Go Projects. Sign up easily with Email and OTP verification, and download the APK free for everyone.',
 };
 
+const DEFAULT_RELEASES: ApkRelease[] = [
+  {
+    id: 'v13',
+    appName: 'Voicine',
+    builder: 'Go Projects',
+    version: '13',
+    edition: '',
+    minAndroid: 'Android 7.0+',
+    originalFilename: 'Voicine_v13.apk',
+    storedFilename: '',
+    externalUrl: 'https://github.com/MasabIshaq/Voicine/releases/download/v13/Voicine_v13.apk',
+    sourceType: 'external',
+    sizeBytes: 0,
+    sha256: 'external-release-link',
+    notes: 'Required update. Please install v13 to continue using Voicine.',
+    downloads: 0,
+    uploadedAt: '2026-12-27T01:40:24Z',
+  },
+];
+
+async function fetchJsonIfValid<T>(url: string): Promise<T | null> {
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (!contentType.includes('application/json')) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 const CAPABILITIES = [
   {
     num: '01',
@@ -92,8 +124,9 @@ const INSTALL_STEPS = [
 
 export default function App() {
   const [siteInfo, setSiteInfo] = useState<SiteInfo>(DEFAULT_SITE_INFO);
-  const [releases, setReleases] = useState<ApkRelease[]>([]);
-  const [latest, setLatest] = useState<ApkRelease | null>(null);
+  const [releases, setReleases] = useState<ApkRelease[]>(DEFAULT_RELEASES);
+  const [latest, setLatest] = useState<ApkRelease | null>(DEFAULT_RELEASES[0] ?? null);
+  const [downloadApiAvailable, setDownloadApiAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -101,100 +134,87 @@ export default function App() {
   const [logoFailed, setLogoFailed] = useState(false);
 
   const loadSiteInfo = useCallback(async () => {
-    try {
-      const res = await fetch('/api/site-info', { cache: 'no-store' });
-      if (res.ok) {
-        const data = (await res.json()) as { siteInfo?: Partial<SiteInfo>; persisted?: boolean };
-        const serverInfo = data.siteInfo;
-        if (serverInfo?.name && serverInfo?.version && serverInfo?.description) {
-          if (data.persisted) {
-            try {
-              localStorage.removeItem(SITE_INFO_STORAGE_KEY);
-            } catch {
-              // Ignore storage restrictions
-            }
+    const apiData = await fetchJsonIfValid<{ siteInfo?: Partial<SiteInfo>; persisted?: boolean }>(
+      '/api/site-info',
+    );
+    const serverInfo = apiData?.siteInfo;
+    if (serverInfo?.name && serverInfo?.version && serverInfo?.description) {
+      if (apiData?.persisted) {
+        try {
+          localStorage.removeItem(SITE_INFO_STORAGE_KEY);
+        } catch {
+          // Ignore storage restrictions
+        }
+        setSiteInfo({
+          name: serverInfo.name,
+          version: serverInfo.version,
+          description: serverInfo.description,
+        });
+        return;
+      }
+      try {
+        const cached = localStorage.getItem(SITE_INFO_STORAGE_KEY);
+        if (cached) {
+          const parsed = JSON.parse(cached) as Partial<SiteInfo>;
+          if (parsed.name && parsed.version && parsed.description) {
             setSiteInfo({
-              name: serverInfo.name,
-              version: serverInfo.version,
-              description: serverInfo.description,
+              name: parsed.name,
+              version: parsed.version,
+              description: parsed.description,
             });
             return;
           }
-          try {
-            const cached = localStorage.getItem(SITE_INFO_STORAGE_KEY);
-            if (cached) {
-              const parsed = JSON.parse(cached) as Partial<SiteInfo>;
-              if (parsed.name && parsed.version && parsed.description) {
-                setSiteInfo({
-                  name: parsed.name,
-                  version: parsed.version,
-                  description: parsed.description,
-                });
-                return;
-              }
-            }
-          } catch {
-            // Fall through to server/default values
-          }
-          setSiteInfo({
-            name: serverInfo.name,
-            version: serverInfo.version,
-            description: serverInfo.description,
-          });
-          return;
         }
+      } catch {
+        // Fall through to server/static values
       }
-    } catch {
-      // Fallback to static site-info.json
+      setSiteInfo({
+        name: serverInfo.name,
+        version: serverInfo.version,
+        description: serverInfo.description,
+      });
+      return;
     }
-    try {
-      const res = await fetch('/site-info.json', { cache: 'no-store' });
-      if (res.ok) {
-        const parsed = (await res.json()) as Partial<SiteInfo>;
-        if (parsed.name && parsed.version && parsed.description) {
-          setSiteInfo({
-            name: parsed.name,
-            version: parsed.version,
-            description: parsed.description,
-          });
-        }
-      }
-    } catch {
-      // Keep default site info
+
+    const staticInfo = await fetchJsonIfValid<Partial<SiteInfo>>('/site-info.json');
+    if (staticInfo?.name && staticInfo?.version && staticInfo?.description) {
+      setSiteInfo({
+        name: staticInfo.name,
+        version: staticInfo.version,
+        description: staticInfo.description,
+      });
     }
   }, []);
 
   const loadReleases = useCallback(async () => {
-    try {
-      setError(null);
-      const res = await fetch('/api/releases');
-      if (res.ok) {
-        const data = (await res.json()) as ReleasesResponse;
-        if (data.releases.length > 0) {
-          setReleases(data.releases);
-          setLatest(data.latest);
-          return;
-        }
+    setError(null);
+    const apiData = await fetchJsonIfValid<ReleasesResponse>('/api/releases');
+    if (apiData && Array.isArray(apiData.releases)) {
+      setDownloadApiAvailable(true);
+      if (apiData.releases.length > 0) {
+        setReleases(apiData.releases);
+        setLatest(apiData.latest ?? apiData.releases[0] ?? null);
+        setLoading(false);
+        return;
       }
-      const staticRes = await fetch('/releases.json', { cache: 'no-store' });
-      if (staticRes.ok) {
-        const staticList = (await staticRes.json()) as ApkRelease[];
-        if (Array.isArray(staticList) && staticList.length > 0) {
-          const sorted = [...staticList].sort(
-            (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
-          );
-          setReleases(sorted);
-          setLatest(sorted[0] ?? null);
-          return;
-        }
-      }
-      setReleases([]);
-      setLatest(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to fetch APK releases.');
-    } finally {
-      setLoading(false);
+    } else {
+      setDownloadApiAvailable(false);
     }
+
+    const staticList = await fetchJsonIfValid<ApkRelease[]>('/releases.json');
+    if (Array.isArray(staticList) && staticList.length > 0) {
+      const sorted = [...staticList].sort(
+        (a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
+      );
+      setReleases(sorted);
+      setLatest(sorted[0] ?? null);
+      setLoading(false);
+      return;
+    }
+
+    setReleases(DEFAULT_RELEASES);
+    setLatest(DEFAULT_RELEASES[0] ?? null);
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -254,12 +274,23 @@ export default function App() {
     }, 600);
   }
 
+  function getDownloadHref(release: ApkRelease | null, isLatestItem = false): string {
+    if (!release) return '#releases';
+    if (downloadApiAvailable) {
+      return isLatestItem ? '/api/apk/download' : `/api/apk/download/${encodeURIComponent(release.id)}`;
+    }
+    return release.externalUrl || '/api/apk/download';
+  }
+
+  const latestDownloadHref = getDownloadHref(latest, true);
+
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-950">
       <Navbar
         siteName={siteInfo.name}
         siteVersion={siteInfo.version}
         latestRelease={latest}
+        downloadHref={latestDownloadHref}
         onOpenUpload={() => setUploadModalOpen(true)}
       />
 
@@ -309,7 +340,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   {latest ? (
                     <a
-                      href="/api/apk/download"
+                      href={latestDownloadHref}
                       onClick={() => handleDownloadTriggered(latest.id)}
                       className="inline-flex items-center gap-2.5 px-6 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap"
                     >
@@ -439,6 +470,7 @@ export default function App() {
           latest={latest}
           loading={loading}
           error={error}
+          getDownloadHref={getDownloadHref}
           onOpenUpload={() => setUploadModalOpen(true)}
           onDownloadTriggered={handleDownloadTriggered}
         />

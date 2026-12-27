@@ -6,11 +6,12 @@ interface NavbarProps {
   siteName: string;
   siteVersion: string;
   latestRelease: ApkRelease | null;
+  downloadHref?: string;
   onOpenUpload: () => void;
   onNavigateHome?: () => void;
 }
 
-export function Navbar({ siteName, siteVersion, latestRelease, onOpenUpload, onNavigateHome }: NavbarProps) {
+export function Navbar({ siteName, siteVersion, latestRelease, downloadHref, onOpenUpload, onNavigateHome }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const navLinks = [
@@ -58,7 +59,7 @@ export function Navbar({ siteName, siteVersion, latestRelease, onOpenUpload, onN
         <div className="flex items-center gap-3 shrink-0">
           {latestRelease ? (
             <a
-              href="/api/apk/download"
+              href={downloadHref || '/api/apk/download'}
               className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
             >
               Download APK v{siteVersion}

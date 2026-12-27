@@ -9,6 +9,7 @@ interface ReleaseArchiveSectionProps {
   latest: ApkRelease | null;
   loading: boolean;
   error: string | null;
+  getDownloadHref?: (release: ApkRelease, isLatestItem?: boolean) => string;
   onOpenUpload: () => void;
   onDownloadTriggered: (id: string) => void;
 }
@@ -23,6 +24,7 @@ export function ReleaseArchiveSection({
   latest,
   loading,
   error,
+  getDownloadHref,
   onOpenUpload,
   onDownloadTriggered,
 }: ReleaseArchiveSectionProps) {
@@ -161,7 +163,7 @@ export function ReleaseArchiveSection({
 
                 <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
                   <a
-                    href="/api/apk/download"
+                    href={getDownloadHref ? getDownloadHref(latest, true) : '/api/apk/download'}
                     onClick={() => onDownloadTriggered(latest.id)}
                     className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 text-sm font-semibold bg-neutral-950 text-white rounded-xl hover:bg-neutral-800 transition-colors whitespace-nowrap"
                   >
@@ -209,7 +211,11 @@ export function ReleaseArchiveSection({
                       </div>
 
                       <a
-                        href={`/api/apk/download/${encodeURIComponent(rel.id)}`}
+                        href={
+                          getDownloadHref
+                            ? getDownloadHref(rel, false)
+                            : `/api/apk/download/${encodeURIComponent(rel.id)}`
+                        }
                         onClick={() => onDownloadTriggered(rel.id)}
                         className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-neutral-950 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-100 transition-colors whitespace-nowrap shrink-0"
                       >
