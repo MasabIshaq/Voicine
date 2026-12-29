@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Smartphone, Upload } from 'lucide-react';
+import { ChevronDown, Download, Smartphone, Upload } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { ReleaseArchiveSection } from './components/ReleaseArchiveSection';
 import { UploadApkModal } from './components/UploadApkModal';
@@ -120,6 +120,38 @@ const INSTALL_STEPS = [
     title: 'Sign Up with Email & OTP',
     detail:
       'Tap Install, open Voicine, enter your Email address, and verify the one-time passcode (OTP) to start chatting immediately.',
+  },
+];
+
+const FAQ_ITEMS = [
+  {
+    question: 'What is Voicine?',
+    answer:
+      'Voicine is a free Android chatting app built by Go Projects. It brings familiar WhatsApp-style chats, voice notes, status updates, and calls into a clean black and white interface.',
+  },
+  {
+    question: 'Do I need a phone number to sign up for Voicine?',
+    answer:
+      'No. Voicine uses Email and one-time passcode (OTP) verification, so you can create an account and start chatting in seconds using only your email address.',
+  },
+  {
+    question: 'Is Voicine free to download and use?',
+    answer:
+      'Yes. Voicine is completely free to download and use with no subscription paywalls. You can always get the latest signed Android APK directly from voicine.goprojects.net.',
+  },
+  {
+    question: 'Why is Voicine designed in pure black and white?',
+    answer:
+      'The monochrome interface removes visual clutter, keeps conversations easy to read in daylight or dark mode, and stays lightweight for fast startup and lower battery usage on Android devices.',
+  },
+  {
+    question: 'How do I update Voicine to a newer version?',
+    answer:
+      'Download the latest Voicine APK from this site and install it over your existing app—your chats and sign-in stay intact. New releases are always listed in the release section above.',
+  },
+  {
+    question: 'Which Android devices support Voicine?',
+    answer: 'Voicine runs on Android 7.0 and newer smartphones and tablets.',
   },
 ];
 
@@ -279,7 +311,7 @@ export default function App() {
   }, [loadSiteInfo, loadReleases]);
 
   useEffect(() => {
-    document.title = `${siteInfo.name} — A free chatting app - Go Projects`;
+    document.title = `${siteInfo.name} by Go Projects — Free Android Chatting App`;
   }, [siteInfo.name]);
 
   async function handleSaveSiteInfo(next: SiteInfo): Promise<{ persisted: boolean }> {
@@ -443,7 +475,7 @@ export default function App() {
                 </div>
 
                 <h1 className="font-display text-[clamp(2.25rem,4.2vw,3.75rem)] font-bold tracking-tight leading-[1.08] text-neutral-950 text-balance">
-                  {siteInfo.name} — messaging stripped to pure black and white.
+                  {siteInfo.name} by Go Projects — Free Android Chatting App.
                 </h1>
 
                 <p className="text-base sm:text-lg text-neutral-600 leading-relaxed max-w-xl">
@@ -625,6 +657,81 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {/* About Voicine — Expanded editorial overview */}
+        <section id="about" className="py-20 border-t border-neutral-200 bg-neutral-50">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+              <div className="lg:col-span-5">
+                <p className="text-xs font-medium text-neutral-500 mb-2">
+                  About {siteInfo.name} · Go Projects
+                </p>
+                <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-neutral-950 text-balance">
+                  How {siteInfo.name} works for fast, everyday Android messaging.
+                </h2>
+              </div>
+
+              <div className="lg:col-span-7 space-y-4 text-sm sm:text-base text-neutral-700 leading-relaxed">
+                <p>
+                  {siteInfo.name} is a free Android chatting app created by Go Projects around a
+                  simple promise: &ldquo;Your Talk, Our Task.&rdquo; If you already know how to use
+                  WhatsApp, you will feel at home inside {siteInfo.name} right away. Conversations,
+                  group chats, voice notes, 24-hour status updates, and voice or video calls live
+                  in the same familiar layout—without bright distractions, unnecessary banners, or
+                  heavy visual clutter.
+                </p>
+                <p>
+                  Signing up takes seconds because {siteInfo.name} uses Email and one-time passcode
+                  (OTP) verification instead of requiring a mobile phone number. Enter your email
+                  address, confirm the OTP code sent to your inbox, and start messaging friends or
+                  teammates directly. That approach keeps onboarding private, simple, and accessible
+                  on any compatible Android phone or tablet.
+                </p>
+                <p>
+                  Built in pure black and white, {siteInfo.name} focuses on readability and speed.
+                  The crisp daylight theme stays legible outdoors, while the high-contrast dark mode
+                  looks clean on OLED screens and keeps the interface lightweight for quick launches
+                  and smooth scrolling. Every update is distributed directly through{' '}
+                  <a
+                    href="https://voicine.goprojects.net/"
+                    className="font-medium text-neutral-950 underline underline-offset-4 hover:text-neutral-700"
+                  >
+                    voicine.goprojects.net
+                  </a>{' '}
+                  so users can install the latest version free at any time.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Frequently Asked Questions */}
+        <section id="faq" className="py-20 border-t border-neutral-200 bg-white">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="max-w-2xl mb-10">
+              <p className="text-xs font-medium text-neutral-500 mb-2">
+                Answers &amp; Details
+              </p>
+              <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-neutral-950">
+                Frequently asked questions
+              </h2>
+            </div>
+
+            <div className="border-t border-b border-neutral-200 divide-y divide-neutral-200">
+              {FAQ_ITEMS.map((item) => (
+                <details key={item.question} className="group py-5">
+                  <summary className="flex items-center justify-between gap-4 list-none cursor-pointer text-base font-semibold text-neutral-950">
+                    <span>{item.question}</span>
+                    <ChevronDown className="w-4 h-4 text-neutral-500 shrink-0 transition-transform duration-150 group-open:rotate-180" />
+                  </summary>
+                  <p className="mt-3 text-sm sm:text-base text-neutral-600 leading-relaxed max-w-3xl">
+                    {item.answer}
+                  </p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </section>
       </main>
 
       {/* Quiet Editorial Footer */}
@@ -667,6 +774,20 @@ export default function App() {
               className="hover:text-neutral-950 transition-colors"
             >
               APK Download
+            </a>
+            <a
+              href="/#faq"
+              className="hover:text-neutral-950 transition-colors"
+            >
+              FAQ
+            </a>
+            <a
+              href="https://github.com/MasabIshaq/Voicine"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-neutral-950 transition-colors"
+            >
+              GitHub
             </a>
             <button
               type="button"
