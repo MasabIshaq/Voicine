@@ -236,33 +236,9 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function buildPrivateDirectoryXml(baseUrl: string, releases: ApkRelease[]): string {
+function buildPrivateDirectoryXml(baseUrl: string, _releases: ApkRelease[]): string {
   const origin = baseUrl.replace(/\/+$/, '');
-  const nowIso = new Date().toISOString();
-  const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
-    { loc: `${origin}/`, lastmod: nowIso, changefreq: 'daily', priority: '1.0' },
-    { loc: `${origin}/version.json`, lastmod: nowIso, changefreq: 'daily', priority: '0.6' },
-  ];
-  const seen = new Set(entries.map((e) => e.loc));
-  for (const rel of releases) {
-    const fileUrl = `${origin}/${encodeURIComponent(sanitizeDownloadFilename(rel.originalFilename))}`;
-    if (!seen.has(fileUrl)) {
-      seen.add(fileUrl);
-      entries.push({
-        loc: fileUrl,
-        lastmod: rel.uploadedAt || nowIso,
-        changefreq: 'weekly',
-        priority: '0.8',
-      });
-    }
-  }
-  const urlsXml = entries
-    .map(
-      (e) =>
-        `  <url>\n    <loc>${escapeXml(e.loc)}</loc>\n    <lastmod>${escapeXml(e.lastmod)}</lastmod>\n    <changefreq>${e.changefreq}</changefreq>\n    <priority>${e.priority}</priority>\n  </url>`,
-    )
-    .join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${escapeXml(`${origin}/`)}</loc>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>\n`;
 }
 
 function isValidBuildKey(key: string): boolean {
