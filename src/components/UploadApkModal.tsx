@@ -22,7 +22,7 @@ function toDateTimeLocalValue(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}T${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
 }
 
 export function UploadApkModal({
@@ -285,7 +285,9 @@ export function UploadApkModal({
       return;
     }
 
-    const parsedDate = relPublishedAt ? new Date(relPublishedAt) : null;
+    const parsedDate = relPublishedAt
+      ? new Date(relPublishedAt.endsWith('Z') ? relPublishedAt : `${relPublishedAt}:00Z`)
+      : null;
     if (!parsedDate || Number.isNaN(parsedDate.getTime())) {
       setRelError('Please select a valid published date and time.');
       return;
@@ -392,10 +394,22 @@ export function UploadApkModal({
                       secrets.
                     </>
                   ) : authStatus?.mode === 'claim' ? (
-                    <>
-                      <strong className="text-neutral-950">First-time setup:</strong> Create an admin
-                      passcode to edit the app name, version, description, and release dates.
-                    </>
+                    authStatus.isCloudflare && !authStatus.kvConfigured && !authStatus.r2Configured ? (
+                      <>
+                        <strong className="text-neutral-950">Setup required:</strong> Add{' '}
+                        <span className="font-mono">ADMIN_PASSCODE</span> under{' '}
+                        <strong className="text-neutral-950">Production</strong> (not Previews Base)
+                        in Cloudflare Settings &rarr; Variables and Secrets as a Secret, or bind
+                        free KV <span className="font-mono">VOICINE_KV</span> so your passcode stays
+                        saved permanently.
+                      </>
+                    ) : (
+                      <>
+                        <strong className="text-neutral-950">First-time setup:</strong> Create an
+                        admin passcode to edit the app name, version, description, and release
+                        dates.
+                      </>
+                    )
                   ) : (
                     <>
                       <strong className="text-neutral-950">Admin sign-in:</strong> Enter your admin

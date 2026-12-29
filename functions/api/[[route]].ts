@@ -616,7 +616,30 @@ async function writeReleases(
   return false;
 }
 
-async function readAdminRecord(bucket?: R2BucketBinding): Promise<AdminRecord | null> {
+async function readAdminRecord(
+  bucket?: R2BucketBinding,
+  kv?: KVNamespaceLike,
+): Promise<AdminRecord | null> {
+  if (kv) {
+    try {
+      const parsed = (await kv.get(ADMIN_KEY, 'json')) as Partial<AdminRecord> | null;
+      if (
+        parsed &&
+        typeof parsed.saltHex === 'string' &&
+        typeof parsed.hashHex === 'string' &&
+        typeof parsed.iterations === 'number'
+      ) {
+        return {
+          saltHex: parsed.saltHex,
+          hashHex: parsed.hashHex,
+          iterations: parsed.iterations,
+          claimedAt: typeof parsed.claimedAt === 'string' ? parsed.claimedAt : new Date().toISOString(),
+        };
+      }
+    } catch {
+      // Fall through to R2
+    }
+  }
   if (!bucket) return null;
   try {
     const obj = await bucket.get(ADMIN_KEY);
@@ -640,14 +663,14 @@ async function readAdminRecord(bucket?: R2BucketBinding): Promise<AdminRecord | 
   }
 }
 
-async function getSessionSecret(env: Env): Promise<string | null> {
+async function getSessionSecret(env: Env, knownClaimed?: AdminRecord | null): Promise<string | null> {
   const explicit = (env.SESSION_SECRET ?? '').trim();
   if (explicit.length >= 16) return explicit;
   const adminPass = (env.ADMIN_PASSCODE ?? '').trim();
   if (adminPass.length > 0) {
     return hmacSignBase64Url('voicine-cf-session-v1', adminPass);
   }
-  const claimed = await readAdminRecord(env.APKS_BUCKET);
+  const claimed = knownClaimed ?? (await readAdminRecord(env.APKS_BUCKET, env.VOICINE_KV));
   if (claimed) {
     return hmacSignBase64Url('voicine-cf-claimed-v1', claimed.hashHex);
   }
@@ -660,7 +683,7 @@ async function verifyPasscode(env: Env, candidate: string): Promise<boolean> {
     const [a, b] = await Promise.all([sha256Bytes(candidate), sha256Bytes(envPass)]);
     return constantTimeEqual(a, b);
   }
-  const record = await readAdminRecord(env.APKS_BUCKET);
+  const record = await readAdminRecord(env.APKS_BUCKET, env.VOICINE_KV);
   if (!record) return false;
   const salt = hexToBytes(record.saltHex);
   const stored = hexToBytes(record.hashHex);
@@ -671,8 +694,11 @@ async function verifyPasscode(env: Env, candidate: string): Promise<boolean> {
   return constantTimeEqual(candidateBytes, stored);
 }
 
-async function signBearerToken(env: Env): Promise<{ token: string; expiresAt: number } | null> {
-  const secret = await getSessionSecret(env);
+async function signBearerToken(
+  env: Env,
+  knownClaimed?: AdminRecord | null,
+): Promise<{ token: string; expiresAt: number } | null> {
+  const secret = await getSessionSecret(env, knownClaimed);
   if (!secret) return null;
   const expiresAt = Date.now() + TOKEN_TTL_MS;
   const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(8)));
@@ -741,7 +767,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   // Auth status
   if (pathname === '/api/auth/status' && method === 'GET') {
-    const claimed = adminEnvConfigured ? null : await readAdminRecord(bucket);
+    const claimed = adminEnvConfigured ? null : await readAdminRecord(bucket, kv);
     const configured = adminEnvConfigured || claimed !== null;
     return json({
       configured,
@@ -749,21 +775,26 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       adminEnvConfigured,
       isVercel: false,
       isCloudflare: true,
+      kvConfigured: hasKv,
+      r2Configured: hasR2,
     });
   }
 
-  // One-time admin claim (only when ADMIN_PASSCODE secret is unset and R2 has no admin.json yet)
+  // One-time admin claim (only when ADMIN_PASSCODE secret is unset and KV/R2 has no admin.json yet)
   if (pathname === '/api/auth/claim' && method === 'POST') {
     if (adminEnvConfigured) {
       return json({ error: 'Admin password is set in Cloudflare secrets. Please sign in.' }, 409);
     }
-    if (!bucket) {
+    if (!kv && !bucket) {
       return json(
-        { error: 'Add ADMIN_PASSCODE in Cloudflare Settings -> Variables and Secrets first.' },
+        {
+          error:
+            'Add ADMIN_PASSCODE under Production (not Previews Base) in Cloudflare Settings -> Variables and Secrets, or bind free KV VOICINE_KV first.',
+        },
         400,
       );
     }
-    const existing = await readAdminRecord(bucket);
+    const existing = await readAdminRecord(bucket, kv);
     if (existing) {
       return json({ error: 'Admin password has already been set. Please sign in.' }, 409);
     }
@@ -780,26 +811,37 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       iterations: PBKDF2_ITERATIONS,
       claimedAt: new Date().toISOString(),
     };
-    await bucket.put(ADMIN_KEY, JSON.stringify(record, null, 2), {
-      httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
-    });
-    const issued = await signBearerToken(env);
+    const serialized = JSON.stringify(record, null, 2);
+    if (kv) {
+      await kv.put(ADMIN_KEY, serialized);
+    } else if (bucket) {
+      await bucket.put(ADMIN_KEY, serialized, {
+        httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
+      });
+    }
+    const issued = await signBearerToken(env, record);
     if (!issued) return json({ error: 'Could not issue admin session.' }, 500);
     return json(issued, 201);
   }
 
   // Admin login
   if (pathname === '/api/auth/login' && method === 'POST') {
-    const claimed = adminEnvConfigured ? null : await readAdminRecord(bucket);
+    const claimed = adminEnvConfigured ? null : await readAdminRecord(bucket, kv);
     if (!adminEnvConfigured && !claimed) {
-      return json({ error: 'No admin password configured yet. Set ADMIN_PASSCODE in Cloudflare or claim one first.' }, 400);
+      return json(
+        {
+          error:
+            'No admin password configured in Production yet. Add ADMIN_PASSCODE under Production in Cloudflare Settings -> Variables and Secrets (or claim one with VOICINE_KV bound).',
+        },
+        400,
+      );
     }
     const body = await readJsonBody(request);
     const passcode = typeof body.passcode === 'string' ? body.passcode.trim() : '';
     if (!passcode || !(await verifyPasscode(env, passcode))) {
       return json({ error: 'Incorrect admin password.' }, 401);
     }
-    const issued = await signBearerToken(env);
+    const issued = await signBearerToken(env, claimed);
     if (!issued) return json({ error: 'Could not issue admin session.' }, 500);
     return json(issued);
   }

@@ -52,6 +52,9 @@ export interface AuthStatusResponse {
   mode: 'claim' | 'login';
   adminEnvConfigured?: boolean;
   isVercel?: boolean;
+  isCloudflare?: boolean;
+  kvConfigured?: boolean;
+  r2Configured?: boolean;
 }
 
 export interface SiteInfo {
@@ -81,6 +84,7 @@ export function formatDate(iso: string): string {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
+      timeZone: 'UTC',
     }).format(new Date(iso));
   } catch {
     return iso;
@@ -97,6 +101,7 @@ export function formatDateTime(iso: string): string {
       year: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
+      timeZone: 'UTC',
     }).format(d);
   } catch {
     return iso;
